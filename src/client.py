@@ -274,6 +274,18 @@ class NocoDBClient:
     # ------------------------------------------------------------------
     # System / workspaces
     # ------------------------------------------------------------------
+    async def resolve_workspace_id(self, workspaceId: Optional[str], api_key: Optional[str] = None) -> str:
+        if workspaceId:
+            return workspaceId
+        data = await self.get("/api/v3/meta/workspaces", api_key)
+        workspaces = data.get("list", []) if isinstance(data, dict) else []
+        if not workspaces:
+            raise NocoDBError("No NocoDB workspace is available for this user")
+        first = workspaces[0]
+        if not isinstance(first, dict) or not first.get("id"):
+            raise NocoDBError("NocoDB returned a workspace without an id")
+        return str(first["id"])
+
     async def check_server_status(self, api_key: Optional[str] = None) -> Any:
         data = await self.get("/api/v1/health", api_key)
         return _denormalize_response(data)
@@ -287,7 +299,8 @@ class NocoDBClient:
     # ------------------------------------------------------------------
     # Bases (CE v2 endpoints support description + meta icon color)
     # ------------------------------------------------------------------
-    async def list_all_bases(self, workspaceId: str, api_key: Optional[str] = None, include_all_fields: bool = False, limit: int = 0, offset: int = 0) -> Any:
+    async def list_all_bases(self, workspaceId: Optional[str] = None, api_key: Optional[str] = None, include_all_fields: bool = False, limit: int = 0, offset: int = 0) -> Any:
+        workspaceId = await self.resolve_workspace_id(workspaceId, api_key)
         params = {}
         if limit:
             params["limit"] = limit
@@ -304,7 +317,8 @@ class NocoDBClient:
             data = _filter_fields(data, COMMON_FIELDS["base"])
         return _denormalize_response(data)
 
-    async def create_base(self, workspaceId: str, title: str, description: str, iconColor: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
+    async def create_base(self, workspaceId: Optional[str], title: str, description: str, iconColor: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
+        workspaceId = await self.resolve_workspace_id(workspaceId, api_key)
         payload = {"title": title, "description": description, "meta": {"icon_color": iconColor}, "fk_workspace_id": workspaceId}
         data = await self.post("/api/v2/meta/bases", api_key, json=payload)
         if not include_all_fields:

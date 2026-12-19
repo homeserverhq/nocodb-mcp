@@ -111,70 +111,70 @@ async def list_all_workspaces(include_all_fields: bool = False, ctx: Context = N
 
 
 # =============================================================================
-# Bases
+# Projects
 # =============================================================================
 
-@mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="List All Bases", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_all_bases(workspaceId: str, limit: int = 0, offset: int = 0, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
-    """List all bases in a workspace.
+@mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="List All Projects", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def list_all_projects(workspaceId: str = "", limit: int = 0, offset: int = 0, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """List all projects in a workspace.
 
     Args:
-        workspaceId: Workspace ID, for example wzkcv172.
-        limit: Maximum number of bases to return. Defaults to 0, meaning the API default.
-        offset: Number of bases to skip. Defaults to 0.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        limit: Maximum number of projects to return. Defaults to 0, meaning the API default.
+        offset: Number of projects to skip. Defaults to 0.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
     data = await get_client().list_all_bases(workspaceId, get_user_token(), include_all_fields=include_all_fields, limit=limit, offset=offset)
     return _toon_collection(data)
 
 
-@mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="Get Base By Id", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def get_base_by_id(baseId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
-    """Get a single base by ID.
+@mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="Get Project By Id", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def get_project_by_id(projectId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """Get a single project by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    return await get_client().get_base_by_id(baseId, get_user_token(), include_all_fields=include_all_fields)
+    return await get_client().get_base_by_id(projectId, get_user_token(), include_all_fields=include_all_fields)
 
 
-@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Base", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_base(workspaceId: str, title: str, description: str, iconColor: str, ctx: Context = None) -> dict[str, Any]:
-    """Create a new base in a workspace.
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Project", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+async def create_project(title: str, description: str, iconColor: str, workspaceId: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Create a new project in a workspace.
 
     Args:
-        workspaceId: Workspace ID that will own the base.
-        title: Title of the new base.
-        description: Description of the base. Required and persisted by NocoDB.
-        iconColor: Hex color for the base icon, for example #36BFFF.
+        title: Title of the new project.
+        description: Description of the project. Required and persisted by NocoDB.
+        iconColor: Hex color for the project icon, for example #36BFFF.
+        workspaceId: Optional workspace ID that will own the project. Omit to use the first available workspace.
     """
     data = await get_client().create_base(workspaceId, title, description, iconColor, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
     return data
 
 
-@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Base", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def update_base(baseId: str, title: str = "", description: str = "", iconColor: str = "", ctx: Context = None) -> dict[str, Any]:
-    """Update an existing base.
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Project", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def update_project(projectId: str, title: str = "", description: str = "", iconColor: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Update an existing project.
 
     Args:
-        baseId: The unique ID of the base.
-        title: New base title. Omit to leave unchanged.
-        description: New base description. Omit to leave unchanged.
+        projectId: The unique ID of the project.
+        title: New project title. Omit to leave unchanged.
+        description: New project description. Omit to leave unchanged.
         iconColor: New hex icon color, for example #36BFFF. Omit to leave unchanged.
     """
-    return await get_client().update_base(baseId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, iconColor=iconColor)
+    return await get_client().update_base(projectId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, iconColor=iconColor)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Base By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def delete_base_by_id(baseId: str, ctx: Context = None) -> dict[str, Any]:
-    """Delete a base by its ID.
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Project By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+async def delete_project_by_id(projectId: str, ctx: Context = None) -> dict[str, Any]:
+    """Delete a project by its ID.
 
     Args:
-        baseId: The unique ID of the base to delete.
+        projectId: The unique ID of the project to delete.
     """
-    await get_client().delete_base_by_id(baseId, get_user_token())
-    return {"deleted": True, "id": baseId}
+    await get_client().delete_base_by_id(projectId, get_user_token())
+    return {"deleted": True, "id": projectId}
 
 
 # =============================================================================
@@ -182,70 +182,70 @@ async def delete_base_by_id(baseId: str, ctx: Context = None) -> dict[str, Any]:
 # =============================================================================
 
 @mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="List All Tables", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_all_tables(baseId: str, includeM2M: bool = False, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
-    """List all tables in a base.
+async def list_all_tables(projectId: str, includeM2M: bool = False, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """List all tables in a project.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         includeM2M: Include many-to-many junction tables. Defaults to False.
         include_all_fields: Default False (common fields only). Set True for full table metadata.
     """
-    data = await get_client().list_all_tables(baseId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, includeM2M=includeM2M)
+    data = await get_client().list_all_tables(projectId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, includeM2M=includeM2M)
     return _toon_collection(data)
 
 
 @mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="Get Table By Id", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def get_table_by_id(baseId: str, tableId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def get_table_by_id(projectId: str, tableId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """Get a table by ID, including its fields and views when include_all_fields is True.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         include_all_fields: Default False (common fields only). Set True for fields, views and full schema.
     """
-    return await get_client().get_table_by_id(baseId, tableId, get_user_token(), include_all_fields=include_all_fields)
+    return await get_client().get_table_by_id(projectId, tableId, get_user_token(), include_all_fields=include_all_fields)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Table", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_table(baseId: str, title: str, description: str, icon: str, fields_json: str = "", ctx: Context = None) -> dict[str, Any]:
-    """Create a table in a base.
+async def create_table(projectId: str, title: str, description: str, icon: str, fields_json: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Create a table in a project.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         title: Title of the table.
         description: Description of the table.
         icon: Icon prefix for the table, for example table or grid.
         fields_json: JSON array of field definitions applied inline at creation. Omit to let NocoDB create default fields.
             Example: [{"title":"Name","type":"SingleLineText","description":"Display name"},{"title":"Status","type":"SingleSelect","description":"State","options":{"choices":[{"title":"Open","color":"#36BFFF"}]}}]
     """
-    data = await get_client().create_table(baseId, title, description, icon, fields_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    data = await get_client().create_table(projectId, title, description, icon, fields_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
     return data
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Table", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def update_table(baseId: str, tableId: str, title: str = "", description: str = "", display_field_id: str = "", icon: str = "", ctx: Context = None) -> dict[str, Any]:
+async def update_table(projectId: str, tableId: str, title: str = "", description: str = "", display_field_id: str = "", icon: str = "", ctx: Context = None) -> dict[str, Any]:
     """Update an existing table.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         title: New table title. Omit to leave unchanged.
         description: New table description. Omit to leave unchanged.
         display_field_id: ID of the field to use as the display field. Omit to leave unchanged.
         icon: New icon prefix. Omit to leave unchanged.
     """
-    return await get_client().update_table(baseId, tableId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, display_field_id=display_field_id, icon=icon)
+    return await get_client().update_table(projectId, tableId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, display_field_id=display_field_id, icon=icon)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Table By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def delete_table_by_id(baseId: str, tableId: str, ctx: Context = None) -> dict[str, Any]:
+async def delete_table_by_id(projectId: str, tableId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a table by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table to delete.
     """
-    await get_client().delete_table_by_id(baseId, tableId, get_user_token())
+    await get_client().delete_table_by_id(projectId, tableId, get_user_token())
     return {"deleted": True, "id": tableId}
 
 
@@ -254,11 +254,11 @@ async def delete_table_by_id(baseId: str, tableId: str, ctx: Context = None) -> 
 # =============================================================================
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Field", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_field(baseId: str, tableId: str, title: str, type: str, description: str, default_value: str = "", unique: bool = False, options_json: str = "", ctx: Context = None) -> dict[str, Any]:
+async def create_field(projectId: str, tableId: str, title: str, type: str, description: str, default_value: str = "", unique: bool = False, options_json: str = "", ctx: Context = None) -> dict[str, Any]:
     """Create a field in a table.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         title: Field title.
         type: NocoDB field type, for example SingleLineText, Number, SingleSelect, MultiSelect, DateTime, Attachment, LinkToAnotherRecord.
@@ -268,28 +268,28 @@ async def create_field(baseId: str, tableId: str, title: str, type: str, descrip
         options_json: JSON object of type-specific options. Example for SingleSelect: {"choices":[{"title":"Open","color":"#36BFFF"}]}. Example for LinkToAnotherRecord: {"relation_type":"mm","related_table_id":"tbl123"}.
     """
     fields: dict[str, Any] = {"default_value": default_value, "unique": unique, "options_json": options_json}
-    data = await get_client().create_field(baseId, tableId, title, type, description, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, **fields)
+    data = await get_client().create_field(projectId, tableId, title, type, description, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, **fields)
     return data
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Get Field By Id", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def get_field_by_id(baseId: str, fieldId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def get_field_by_id(projectId: str, fieldId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """Get a field by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         fieldId: The unique ID of the field.
         include_all_fields: Default False (common fields only). Set True for full field options.
     """
-    return await get_client().get_field_by_id(baseId, fieldId, get_user_token(), include_all_fields=include_all_fields)
+    return await get_client().get_field_by_id(projectId, fieldId, get_user_token(), include_all_fields=include_all_fields)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Field", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def update_field(baseId: str, fieldId: str, title: str = "", description: str = "", default_value: str = "", unique: bool = None, options_json: str = "", ctx: Context = None) -> dict[str, Any]:
+async def update_field(projectId: str, fieldId: str, title: str = "", description: str = "", default_value: str = "", unique: bool = None, options_json: str = "", ctx: Context = None) -> dict[str, Any]:
     """Update an existing field.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         fieldId: The unique ID of the field.
         title: New field title. Omit to leave unchanged.
         description: New field description. Omit to leave unchanged.
@@ -297,45 +297,45 @@ async def update_field(baseId: str, fieldId: str, title: str = "", description: 
         unique: New unique constraint setting. Omit to leave unchanged.
         options_json: JSON object of type-specific options to merge. Example: {"choices":[{"title":"Open","color":"#36BFFF"}]}.
     """
-    return await get_client().update_field(baseId, fieldId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, default_value=default_value, unique=unique, options_json=options_json)
+    return await get_client().update_field(projectId, fieldId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, default_value=default_value, unique=unique, options_json=options_json)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Field By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def delete_field_by_id(baseId: str, fieldId: str, ctx: Context = None) -> dict[str, Any]:
+async def delete_field_by_id(projectId: str, fieldId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a field by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         fieldId: The unique ID of the field to delete.
     """
-    await get_client().delete_field_by_id(baseId, fieldId, get_user_token())
+    await get_client().delete_field_by_id(projectId, fieldId, get_user_token())
     return {"deleted": True, "id": fieldId}
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Add Field Options", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def add_field_options(baseId: str, fieldId: str, choices_json: str, ctx: Context = None) -> dict[str, Any]:
+async def add_field_options(projectId: str, fieldId: str, choices_json: str, ctx: Context = None) -> dict[str, Any]:
     """Add choices to a SingleSelect or MultiSelect field.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         fieldId: The unique ID of the field.
         choices_json: JSON array of choice objects. Example: [{"title":"In Progress","color":"#36BFFF"}]. Each choice requires title and color.
     """
     _parse_json_array(choices_json, "choices_json", allow_empty=False)
-    return await get_client().add_field_options(baseId, fieldId, choices_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    return await get_client().add_field_options(projectId, fieldId, choices_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Remove Field Options", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def remove_field_options(baseId: str, fieldId: str, choices_json: str, ctx: Context = None) -> dict[str, Any]:
+async def remove_field_options(projectId: str, fieldId: str, choices_json: str, ctx: Context = None) -> dict[str, Any]:
     """Remove choices from a SingleSelect or MultiSelect field.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         fieldId: The unique ID of the field.
         choices_json: JSON array of choice objects to remove. Example: [{"title":"In Progress"}].
     """
     _parse_json_array(choices_json, "choices_json", allow_empty=False)
-    return await get_client().remove_field_options(baseId, fieldId, choices_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    return await get_client().remove_field_options(projectId, fieldId, choices_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
 # =============================================================================
@@ -343,24 +343,24 @@ async def remove_field_options(baseId: str, fieldId: str, choices_json: str, ctx
 # =============================================================================
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="List All Filters", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_all_filters(baseId: str, viewId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def list_all_filters(projectId: str, viewId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """List filters configured on a view.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         include_all_fields: Default False (common fields only). Set True for all filter metadata.
     """
-    data = await get_client().list_all_filters(baseId, viewId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_filters(projectId, viewId, get_user_token(), include_all_fields=include_all_fields)
     return _toon_filters(data)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Filter", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_filter(baseId: str, viewId: str, field_id: str, operator: str, parent_id: str = "", sub_operator: str = "", value: str = "", timezone: str = "", ctx: Context = None) -> dict[str, Any]:
+async def create_filter(projectId: str, viewId: str, field_id: str, operator: str, parent_id: str = "", sub_operator: str = "", value: str = "", timezone: str = "", ctx: Context = None) -> dict[str, Any]:
     """Create a single filter condition on a view.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         field_id: ID of the field being filtered.
         operator: Comparison operator, for example eq, neq, like, gt, gte, lt, lte, in, blank, checked.
@@ -373,15 +373,15 @@ async def create_filter(baseId: str, viewId: str, field_id: str, operator: str, 
     for key, val in (("parent_id", parent_id), ("sub_operator", sub_operator), ("value", value), ("timezone", timezone)):
         if val != "":
             payload[key] = val
-    return await get_client().create_filter(baseId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    return await get_client().create_filter(projectId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Create Filter Group", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_filter_group(baseId: str, viewId: str, group_operator: str, filters_json: str, parent_id: str = "", ctx: Context = None) -> dict[str, Any]:
+async def create_filter_group(projectId: str, viewId: str, group_operator: str, filters_json: str, parent_id: str = "", ctx: Context = None) -> dict[str, Any]:
     """Create a filter group on a view.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         group_operator: Logical operator, either AND or OR.
         filters_json: JSON array of filter conditions or nested groups.
@@ -391,29 +391,29 @@ async def create_filter_group(baseId: str, viewId: str, group_operator: str, fil
     payload: dict[str, Any] = {"group_operator": group_operator, "filters": _parse_json_array(filters_json, "filters_json", allow_empty=False)}
     if parent_id:
         payload["parent_id"] = parent_id
-    return await get_client().create_filter(baseId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    return await get_client().create_filter(projectId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Replace Filters", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def replace_filters(baseId: str, viewId: str, filter_json: str, ctx: Context = None) -> dict[str, Any]:
+async def replace_filters(projectId: str, viewId: str, filter_json: str, ctx: Context = None) -> dict[str, Any]:
     """Replace the entire filter tree on a view.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         filter_json: JSON object containing a filter group or a single filter.
             Example group: {"group_operator":"AND","filters":[{"field_id":"fld1","operator":"eq","value":"Open"}]}
     """
     payload = _parse_json_object(filter_json, "filter_json", allow_empty=False)
-    return await get_client().replace_filters(baseId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    return await get_client().replace_filters(projectId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Filter", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def update_filter(baseId: str, viewId: str, id: str, field_id: str = "", operator: str = "", sub_operator: str = "", value: str = "", parent_id: str = "", timezone: str = "", group_operator: str = "", filters_json: str = "", ctx: Context = None) -> dict[str, Any]:
+async def update_filter(projectId: str, viewId: str, id: str, field_id: str = "", operator: str = "", sub_operator: str = "", value: str = "", parent_id: str = "", timezone: str = "", group_operator: str = "", filters_json: str = "", ctx: Context = None) -> dict[str, Any]:
     """Update a filter condition or filter group.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         id: Filter or filter-group ID.
         field_id: New field ID. Omit to leave unchanged.
@@ -431,19 +431,19 @@ async def update_filter(baseId: str, viewId: str, id: str, field_id: str = "", o
             payload[key] = val
     if filters_json:
         payload["filters"] = _parse_json_array(filters_json, "filters_json")
-    return await get_client().update_filter(baseId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    return await get_client().update_filter(projectId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Filter By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def delete_filter_by_id(baseId: str, viewId: str, id: str, ctx: Context = None) -> dict[str, Any]:
+async def delete_filter_by_id(projectId: str, viewId: str, id: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a filter or filter group by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         id: Filter or filter-group ID, or root to delete all filters on the view.
     """
-    await get_client().delete_filter_by_id(baseId, viewId, id, get_user_token())
+    await get_client().delete_filter_by_id(projectId, viewId, id, get_user_token())
     return {"deleted": True, "id": id}
 
 
@@ -452,38 +452,38 @@ async def delete_filter_by_id(baseId: str, viewId: str, id: str, ctx: Context = 
 # =============================================================================
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="List All Sorts", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_all_sorts(baseId: str, viewId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def list_all_sorts(projectId: str, viewId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """List sorts configured on a view.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_sorts(baseId, viewId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_sorts(projectId, viewId, get_user_token(), include_all_fields=include_all_fields)
     return _toon_collection(data)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Sort", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_sort(baseId: str, viewId: str, field_id: str, direction: str = "asc", order_by: str = "alphabetical", ctx: Context = None) -> dict[str, Any]:
+async def create_sort(projectId: str, viewId: str, field_id: str, direction: str = "asc", order_by: str = "alphabetical", ctx: Context = None) -> dict[str, Any]:
     """Create a sort on a view.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         field_id: ID of the field to sort by.
         direction: Sort direction, asc or desc. Defaults to asc.
         order_by: SingleSelect ordering mode, alphabetical or option_order. Defaults to alphabetical.
     """
-    return await get_client().create_sort(baseId, viewId, field_id, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, direction=direction, order_by=order_by)
+    return await get_client().create_sort(projectId, viewId, field_id, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, direction=direction, order_by=order_by)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Sort", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def update_sort(baseId: str, viewId: str, id: str, field_id: str = "", direction: str = "", order_by: str = "", enabled: bool = None, ctx: Context = None) -> dict[str, Any]:
+async def update_sort(projectId: str, viewId: str, id: str, field_id: str = "", direction: str = "", order_by: str = "", enabled: bool = None, ctx: Context = None) -> dict[str, Any]:
     """Update a sort on a view.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         id: Sort ID.
         field_id: New field ID. Omit to leave unchanged.
@@ -491,19 +491,19 @@ async def update_sort(baseId: str, viewId: str, id: str, field_id: str = "", dir
         order_by: New SingleSelect ordering mode, alphabetical or option_order. Omit to leave unchanged.
         enabled: Whether the sort is enabled. Omit to leave unchanged.
     """
-    return await get_client().update_sort(baseId, viewId, id, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, field_id=field_id, direction=direction, order_by=order_by, enabled=enabled)
+    return await get_client().update_sort(projectId, viewId, id, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, field_id=field_id, direction=direction, order_by=order_by, enabled=enabled)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Sort By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def delete_sort_by_id(baseId: str, viewId: str, id: str, ctx: Context = None) -> dict[str, Any]:
+async def delete_sort_by_id(projectId: str, viewId: str, id: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a sort by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         viewId: The unique ID of the view.
         id: Sort ID to delete.
     """
-    await get_client().delete_sort_by_id(baseId, viewId, id, get_user_token())
+    await get_client().delete_sort_by_id(projectId, viewId, id, get_user_token())
     return {"deleted": True, "id": id}
 
 
@@ -512,11 +512,11 @@ async def delete_sort_by_id(baseId: str, viewId: str, id: str, ctx: Context = No
 # =============================================================================
 
 @mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="List All Records", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_all_records(baseId: str, tableId: str, viewId: str = "", where: str = "", whereTz: str = "", sort: str = "", page: int = 1, pageSize: int = 50, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def list_all_records(projectId: str, tableId: str, viewId: str = "", where: str = "", whereTz: str = "", sort: str = "", page: int = 1, pageSize: int = 50, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """List and filter records from a table.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         viewId: Optional view ID whose filters, sorts and columns apply.
         where: NocoDB filter expression. Example: (Status,eq,Open)~and(Score,gte,5)
@@ -527,45 +527,45 @@ async def list_all_records(baseId: str, tableId: str, viewId: str = "", where: s
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
     query = {"viewId": viewId, "where": where, "whereTz": whereTz, "sort": sort, "page": page, "pageSize": pageSize}
-    data = await get_client().list_all_records(baseId, tableId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, **query)
+    data = await get_client().list_all_records(projectId, tableId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, **query)
     return _toon_collection(data)
 
 
 @mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="Get Record By Id", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def get_record_by_id(baseId: str, tableId: str, recordId: str, viewId: str = "", include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def get_record_by_id(projectId: str, tableId: str, recordId: str, viewId: str = "", include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """Get a single record by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         recordId: The record primary key value.
         viewId: Optional view ID context.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    return await get_client().get_record_by_id(baseId, tableId, recordId, get_user_token(), include_all_fields=include_all_fields, viewId=viewId)
+    return await get_client().get_record_by_id(projectId, tableId, recordId, get_user_token(), include_all_fields=include_all_fields, viewId=viewId)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Record", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_record(baseId: str, tableId: str, fields_json: str, view_id: str = "", ctx: Context = None) -> dict[str, Any]:
+async def create_record(projectId: str, tableId: str, fields_json: str, view_id: str = "", ctx: Context = None) -> dict[str, Any]:
     """Create a record in a table.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         fields_json: JSON object mapping field titles to values. Example: {"Name":"Example","Status":"Open","Score":5}
         view_id: Optional view ID context for the create.
     """
     _parse_json_object(fields_json, "fields_json", allow_empty=False)
-    data = await get_client().create_record(baseId, tableId, fields_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, view_id=view_id)
+    data = await get_client().create_record(projectId, tableId, fields_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, view_id=view_id)
     return data
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Record", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def update_record(baseId: str, tableId: str, recordId: str, fields_json: str, expected_json: str = "", view_id: str = "", ctx: Context = None) -> dict[str, Any]:
+async def update_record(projectId: str, tableId: str, recordId: str, fields_json: str, expected_json: str = "", view_id: str = "", ctx: Context = None) -> dict[str, Any]:
     """Update a record in a table.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         recordId: The record primary key value.
         fields_json: JSON object of field values to update. Example: {"Status":"Closed"}
@@ -575,29 +575,29 @@ async def update_record(baseId: str, tableId: str, recordId: str, fields_json: s
     _parse_json_object(fields_json, "fields_json", allow_empty=False)
     if expected_json:
         _parse_json_object(expected_json, "expected_json")
-    data = await get_client().update_record(baseId, tableId, recordId, fields_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, expected_json=expected_json, view_id=view_id)
+    data = await get_client().update_record(projectId, tableId, recordId, fields_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, expected_json=expected_json, view_id=view_id)
     return data
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Record By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def delete_record_by_id(baseId: str, tableId: str, recordId: str, ctx: Context = None) -> dict[str, Any]:
+async def delete_record_by_id(projectId: str, tableId: str, recordId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a record by ID.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         recordId: The record primary key value to delete.
     """
-    await get_client().delete_record_by_id(baseId, tableId, recordId, get_user_token())
+    await get_client().delete_record_by_id(projectId, tableId, recordId, get_user_token())
     return {"deleted": True, "id": recordId}
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Upsert Records", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def upsert_records(baseId: str, tableId: str, fieldsToMergeOn: list[str], records_json: list[str], ctx: Context = None) -> dict[str, Any]:
+async def upsert_records(projectId: str, tableId: str, fieldsToMergeOn: list[str], records_json: list[str], ctx: Context = None) -> dict[str, Any]:
     """Create or update records by matching values in merge fields.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         fieldsToMergeOn: Field titles or IDs used to find existing records. Between 1 and 3 fields.
         records_json: List of JSON objects of field values. Each list item is one JSON object string.
@@ -609,29 +609,29 @@ async def upsert_records(baseId: str, tableId: str, fieldsToMergeOn: list[str], 
         raise ValueError("records_json must contain at least one record object")
     for item in records_json:
         _parse_json_object(item, "each records_json item", allow_empty=False)
-    data = await get_client().upsert_records(baseId, tableId, fieldsToMergeOn, records_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    data = await get_client().upsert_records(projectId, tableId, fieldsToMergeOn, records_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
     return data
 
 
 @mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="Count Records", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def count_records(baseId: str, tableId: str, where: str = "", whereTz: str = "", ctx: Context = None) -> dict[str, Any]:
+async def count_records(projectId: str, tableId: str, where: str = "", whereTz: str = "", ctx: Context = None) -> dict[str, Any]:
     """Count records in a table, optionally filtered.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         where: NocoDB filter expression. Example: (Status,eq,Open)
         whereTz: IANA timezone for date filters.
     """
-    return await get_client().count_records(baseId, tableId, get_user_token(), where=where, whereTz=whereTz)
+    return await get_client().count_records(projectId, tableId, get_user_token(), where=where, whereTz=whereTz)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="List All Linked Records", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_all_linked_records(baseId: str, tableId: str, linkFieldId: str, recordId: str, where: str = "", sort: str = "", page: int = 1, pageSize: int = 50, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def list_all_linked_records(projectId: str, tableId: str, linkFieldId: str, recordId: str, where: str = "", sort: str = "", page: int = 1, pageSize: int = 50, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """List records linked through a link field.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table containing the link field.
         linkFieldId: ID of the link field.
         recordId: Primary key of the source record.
@@ -641,16 +641,16 @@ async def list_all_linked_records(baseId: str, tableId: str, linkFieldId: str, r
         pageSize: Records per page. Defaults to 50.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_linked_records(baseId, tableId, linkFieldId, recordId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, where=where, sort=sort, page=page, pageSize=pageSize)
+    data = await get_client().list_all_linked_records(projectId, tableId, linkFieldId, recordId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, where=where, sort=sort, page=page, pageSize=pageSize)
     return _toon_collection(data)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Link Records", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def link_records(baseId: str, tableId: str, linkFieldId: str, recordId: str, relatedRecordIds: list[str], view_id: str = "", ctx: Context = None) -> dict[str, Any]:
+async def link_records(projectId: str, tableId: str, linkFieldId: str, recordId: str, relatedRecordIds: list[str], view_id: str = "", ctx: Context = None) -> dict[str, Any]:
     """Link one or more related records through a link field.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table containing the link field.
         linkFieldId: ID of the link field.
         recordId: Primary key of the source record.
@@ -659,15 +659,15 @@ async def link_records(baseId: str, tableId: str, linkFieldId: str, recordId: st
     """
     if not relatedRecordIds:
         raise ValueError("relatedRecordIds must contain at least one ID")
-    return await get_client().link_records(baseId, tableId, linkFieldId, recordId, relatedRecordIds, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, view_id=view_id)
+    return await get_client().link_records(projectId, tableId, linkFieldId, recordId, relatedRecordIds, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, view_id=view_id)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Unlink Records", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def unlink_records(baseId: str, tableId: str, linkFieldId: str, recordId: str, relatedRecordIds: list[str], view_id: str = "", ctx: Context = None) -> dict[str, Any]:
+async def unlink_records(projectId: str, tableId: str, linkFieldId: str, recordId: str, relatedRecordIds: list[str], view_id: str = "", ctx: Context = None) -> dict[str, Any]:
     """Unlink one or more related records through a link field.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table containing the link field.
         linkFieldId: ID of the link field.
         recordId: Primary key of the source record.
@@ -676,15 +676,15 @@ async def unlink_records(baseId: str, tableId: str, linkFieldId: str, recordId: 
     """
     if not relatedRecordIds:
         raise ValueError("relatedRecordIds must contain at least one ID")
-    return await get_client().unlink_records(baseId, tableId, linkFieldId, recordId, relatedRecordIds, get_user_token(), view_id=view_id)
+    return await get_client().unlink_records(projectId, tableId, linkFieldId, recordId, relatedRecordIds, get_user_token(), view_id=view_id)
 
 
 @mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Upload Attachment", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def upload_attachment(baseId: str, tableId: str, recordId: str, fieldId: str, filename: str, contentType: str, fileBase64: str, ctx: Context = None) -> dict[str, Any]:
+async def upload_attachment(projectId: str, tableId: str, recordId: str, fieldId: str, filename: str, contentType: str, fileBase64: str, ctx: Context = None) -> dict[str, Any]:
     """Upload a base64-encoded attachment into an Attachment field cell.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         recordId: Primary key of the record.
         fieldId: ID of the Attachment field.
@@ -692,7 +692,7 @@ async def upload_attachment(baseId: str, tableId: str, recordId: str, fieldId: s
         contentType: MIME type, for example text/plain or image/png.
         fileBase64: Base64-encoded file bytes.
     """
-    data = await get_client().upload_attachment(baseId, tableId, recordId, fieldId, filename, contentType, fileBase64, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    data = await get_client().upload_attachment(projectId, tableId, recordId, fieldId, filename, contentType, fileBase64, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
     return data
 
 
@@ -885,51 +885,51 @@ async def delete_shared_view(viewId: str, ctx: Context = None) -> dict[str, Any]
 
 
 # =============================================================================
-# Shared bases (CE v2)
+# Shared projects (CE v2)
 # =============================================================================
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Get Shared Base", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def get_shared_base(baseId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
-    """Get the public share link for a base.
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Get Shared Project", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def get_shared_project(projectId: str, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """Get the public share link for a project.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         include_all_fields: Default False. Set True for all fields.
     """
-    return await get_client().get_shared_base(baseId, get_user_token(), include_all_fields=include_all_fields)
+    return await get_client().get_shared_base(projectId, get_user_token(), include_all_fields=include_all_fields)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Create Shared Base", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def create_shared_base(baseId: str, roles: str = "viewer", ctx: Context = None) -> dict[str, Any]:
-    """Create a public share link for a base.
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Create Shared Project", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+async def create_shared_project(projectId: str, roles: str = "viewer", ctx: Context = None) -> dict[str, Any]:
+    """Create a public share link for a project.
 
     Args:
-        baseId: The unique ID of the base.
-        roles: Shared-base role, normally viewer. Defaults to viewer.
+        projectId: The unique ID of the project.
+        roles: Shared-project role, normally viewer. Defaults to viewer.
     """
-    return await get_client().create_shared_base(baseId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, roles=roles)
+    return await get_client().create_shared_base(projectId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, roles=roles)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Update Shared Base", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def update_shared_base(baseId: str, roles: str = "viewer", custom_url_path: str = "", ctx: Context = None) -> dict[str, Any]:
-    """Update a base's public share link settings.
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Update Shared Project", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def update_shared_project(projectId: str, roles: str = "viewer", custom_url_path: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Update a project's public share link settings.
 
     Args:
-        baseId: The unique ID of the base.
-        roles: Shared-base role, normally viewer. Defaults to viewer.
+        projectId: The unique ID of the project.
+        roles: Shared-project role, normally viewer. Defaults to viewer.
         custom_url_path: Optional custom URL path. Omit to leave unchanged.
     """
-    return await get_client().update_shared_base(baseId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, roles=roles, custom_url_path=custom_url_path)
+    return await get_client().update_shared_base(projectId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, roles=roles, custom_url_path=custom_url_path)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Shared Base", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
-async def delete_shared_base(baseId: str, ctx: Context = None) -> dict[str, Any]:
-    """Disable and remove a base's public share link.
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Shared Project", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+async def delete_shared_project(projectId: str, ctx: Context = None) -> dict[str, Any]:
+    """Disable and remove a project's public share link.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
     """
-    return await get_client().delete_shared_base(baseId, get_user_token())
+    return await get_client().delete_shared_base(projectId, get_user_token())
 
 
 # =============================================================================
@@ -1110,61 +1110,61 @@ async def export_view(viewId: str, exportAs: str, options_json: str = "", ctx: C
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="List Jobs", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_jobs(baseId: str, job: str = "", status: str = "", ctx: Context = None) -> dict[str, Any]:
-    """List asynchronous jobs for a base, such as exports and duplicates.
+async def list_jobs(projectId: str, job: str = "", status: str = "", ctx: Context = None) -> dict[str, Any]:
+    """List asynchronous jobs for a project, such as exports and duplicates.
 
     Args:
-        baseId: The unique ID of the base.
+        projectId: The unique ID of the project.
         job: Optional job type filter.
         status: Optional job status filter, for example waiting, active, completed or failed.
     """
-    data = await get_client().list_jobs(baseId, get_user_token(), job=job, status=status)
+    data = await get_client().list_jobs(projectId, get_user_token(), job=job, status=status)
     if isinstance(data, list):
         return {"jobs": data}
     return data if isinstance(data, dict) else {"jobs": data}
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Duplicate Base", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def duplicate_base(baseId: str, title: str, description: str, iconColor: str, excludeData: bool = False, excludeViews: bool = False, excludeHooks: bool = False, ctx: Context = None) -> dict[str, Any]:
-    """Start an asynchronous duplicate of a base.
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Duplicate Project", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+async def duplicate_project(projectId: str, title: str, description: str, iconColor: str, excludeData: bool = False, excludeViews: bool = False, excludeHooks: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """Start an asynchronous duplicate of a project.
 
     Args:
-        baseId: Source base ID.
-        title: Title for the duplicated base.
-        description: Description for the duplicated base.
-        iconColor: Hex icon color for the duplicated base.
+        projectId: Source project ID.
+        title: Title for the duplicated project.
+        description: Description for the duplicated project.
+        iconColor: Hex icon color for the duplicated project.
         excludeData: Exclude record data from the duplicate. Defaults to False.
         excludeViews: Exclude views from the duplicate. Defaults to False.
         excludeHooks: Exclude hooks from the duplicate. Defaults to False.
     """
-    return await get_client().duplicate_base(baseId, title, description, iconColor, get_user_token(), excludeData=excludeData, excludeViews=excludeViews, excludeHooks=excludeHooks)
+    return await get_client().duplicate_base(projectId, title, description, iconColor, get_user_token(), excludeData=excludeData, excludeViews=excludeViews, excludeHooks=excludeHooks)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Duplicate Table", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def duplicate_table(baseId: str, tableId: str, title: str, excludeData: bool = False, excludeViews: bool = False, excludeHooks: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def duplicate_table(projectId: str, tableId: str, title: str, excludeData: bool = False, excludeViews: bool = False, excludeHooks: bool = False, ctx: Context = None) -> dict[str, Any]:
     """Start an asynchronous duplicate of a table.
 
     Args:
-        baseId: Base ID containing the table.
+        projectId: Project ID containing the table.
         tableId: Source table ID.
         title: Title for the duplicated table.
         excludeData: Exclude record data. Defaults to False.
         excludeViews: Exclude views. Defaults to False.
         excludeHooks: Exclude hooks. Defaults to False.
     """
-    return await get_client().duplicate_table(baseId, tableId, title, get_user_token(), excludeData=excludeData, excludeViews=excludeViews, excludeHooks=excludeHooks)
+    return await get_client().duplicate_table(projectId, tableId, title, get_user_token(), excludeData=excludeData, excludeViews=excludeViews, excludeHooks=excludeHooks)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Duplicate Field", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
-async def duplicate_field(baseId: str, fieldId: str, excludeData: bool = False, ctx: Context = None) -> dict[str, Any]:
+async def duplicate_field(projectId: str, fieldId: str, excludeData: bool = False, ctx: Context = None) -> dict[str, Any]:
     """Start an asynchronous duplicate of a field.
 
     Args:
-        baseId: Base ID containing the field.
+        projectId: Project ID containing the field.
         fieldId: Source field ID.
         excludeData: Exclude data from the duplicate. Defaults to False.
     """
-    return await get_client().duplicate_field(baseId, fieldId, get_user_token(), excludeData=excludeData)
+    return await get_client().duplicate_field(projectId, fieldId, get_user_token(), excludeData=excludeData)
 
 
 # =============================================================================

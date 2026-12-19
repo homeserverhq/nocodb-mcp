@@ -80,15 +80,15 @@ The server implements 73 MCP tools organized into the following categories:
 - `check_server_status` — Check that the NocoDB backend is reachable and healthy
 - `list_all_workspaces` — List all NocoDB workspaces visible to the authenticated user
 
-### 🗄️ Bases (5 tools)
-- `list_all_bases` — List all bases in a workspace
-- `get_base_by_id` — Get a single base by ID
-- `create_base` — Create a new base
-- `update_base` — Update an existing base
-- `delete_base_by_id` — Delete a base by ID
+### 🗄️ Projects (5 tools)
+- `list_all_projects` — List all projects in a workspace
+- `get_project_by_id` — Get a single project by ID
+- `create_project` — Create a new project
+- `update_project` — Update an existing project
+- `delete_project_by_id` — Delete a project by ID
 
 ### 📋 Tables (5 tools)
-- `list_all_tables` — List all tables in a base
+- `list_all_tables` — List all tables in a project
 - `get_table_by_id` — Get a table by ID including fields and views
 - `create_table` — Create a new table
 - `update_table` — Update an existing table
@@ -144,10 +144,10 @@ The server implements 73 MCP tools organized into the following categories:
 - `create_shared_view` — Create a public share link for a view
 - `update_shared_view` — Update a view's public share link settings
 - `delete_shared_view` — Disable and remove a view's public share link
-- `get_shared_base` — Get the public share link for a base
-- `create_shared_base` — Create a public share link for a base
-- `update_shared_base` — Update a base's public share link settings
-- `delete_shared_base` — Disable and remove a base's public share link
+- `get_shared_project` — Get the public share link for a project
+- `create_shared_project` — Create a public share link for a project
+- `update_shared_project` — Update a project's public share link settings
+- `delete_shared_project` — Disable and remove a project's public share link
 
 ### 🪝 Hooks & Comments (10 tools)
 - `list_all_hooks` — List all webhooks configured on a table
@@ -164,7 +164,7 @@ The server implements 73 MCP tools organized into the following categories:
 ### 📎 Attachments, Exports & Duplication (6 tools)
 - `get_attachment_download_url` — Resolve an attachment to a signed download URL or path
 - `export_view` — Export a view as CSV, JSON, Excel, or ICS
-- `list_jobs` — List asynchronous jobs for a base
-- `duplicate_base` — Duplicate a base asynchronously
+- `list_jobs` — List asynchronous jobs for a project
+- `duplicate_project` — Duplicate a project asynchronously
 - `duplicate_table` — Duplicate a table asynchronously
 - `duplicate_field` — Duplicate a field asynchronously
