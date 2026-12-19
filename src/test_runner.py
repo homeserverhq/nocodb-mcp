@@ -323,10 +323,10 @@ async def main() -> None:
             tools = await session.list_tools()
             discovered = {t["name"] for t in tools}
             print(f"**Discovered**: {len(discovered)} tools")
-            if len(discovered) == 73:
-                results.append({"label": "A0 tool_count", "tool": "tools/list", "status": "PASSED", "data": {"tools": 73}})
+            if len(discovered) == 84:
+                results.append({"label": "A0 tool_count", "tool": "tools/list", "status": "PASSED", "data": {"tools": 84}})
             else:
-                results.append({"label": "A0 tool_count", "tool": "tools/list", "status": "FAILED", "reason": f"Expected 73 tools, found {len(discovered)}"})
+                results.append({"label": "A0 tool_count", "tool": "tools/list", "status": "FAILED", "reason": f"Expected 84 tools, found {len(discovered)}"})
 
             log("=== Phase 1: Status and Workspace Discovery ===")
             await run_test(session, "A1 check_server_status", "check_server_status")
@@ -604,6 +604,54 @@ async def main() -> None:
             await run_test(session, "I3 update_comment", "update_comment", {"commentId": comment_id, "tableId": tid, "comment": "Updated MCP test comment"})
             await run_test(session, "I4 count_comments", "count_comments", {"tableId": tid, "ids": [rid1]})
             await run_test(session, "I5 delete_comment_by_id", "delete_comment_by_id", {"commentId": comment_id})
+
+            log("=== Phase 6b: Documents ===")
+            doc_content = json.dumps({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Hello MCP docs"}]}]})
+            await run_test(session, "O1 list_all_documents", "list_all_documents", {"projectId": bid, "include_all_fields": True})
+            root_doc = await run_test(session, "O2 create_document root", "create_document", {
+                "projectId": bid, "title": make_name("RootDoc"), "content_json": doc_content,
+                "meta_json": json.dumps({"icon": "file-text"}),
+            })
+            root_doc_id = pick_id(root_doc) or "0"
+            child_doc = await run_test(session, "O3 create_document child", "create_document", {
+                "projectId": bid, "title": make_name("ChildDoc"), "content_json": doc_content, "parentId": root_doc_id,
+            })
+            child_doc_id = pick_id(child_doc) or "0"
+            await run_test(session, "O4 list_all_documents after create", "list_all_documents", {"projectId": bid, "include_all_fields": True},
+                           check=lambda d: any(str(x.get("id")) == root_doc_id for x in decode_items(d)))
+            await run_test(session, "O5 list_all_documents root level", "list_all_documents", {"projectId": bid, "parentId": "root", "include_all_fields": True},
+                           check=lambda d: any(str(x.get("id")) == root_doc_id for x in decode_items(d)))
+            await run_test(session, "O6 list_all_documents children", "list_all_documents", {"projectId": bid, "parentId": root_doc_id, "include_all_fields": True},
+                           check=lambda d: any(str(x.get("id")) == child_doc_id for x in decode_items(d)))
+            root_full = await run_test(session, "O7 get_document_by_id", "get_document_by_id", {"projectId": bid, "docId": root_doc_id, "include_all_fields": True},
+                                       check=lambda d: isinstance(d, dict) and d.get("title") == make_name("RootDoc"))
+            root_version = int(root_full.get("version", 1)) if isinstance(root_full, dict) else 1
+            updated_content = json.dumps({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Updated MCP docs"}]}]})
+            updated_doc = await run_test(session, "O8 update_document", "update_document", {
+                "projectId": bid, "docId": root_doc_id, "version": root_version,
+                "title": make_name("UpdatedRootDoc"), "content_json": updated_content,
+                "meta_json": json.dumps({"icon": "star"}),
+            }, check=lambda d: isinstance(d, dict) and d.get("title") == make_name("UpdatedRootDoc"))
+            await run_test(session, "O9 search_documents", "search_documents", {"projectId": bid, "search": make_name("UpdatedRootDoc"), "include_all_fields": True},
+                           check=lambda d: any(str(x.get("id")) == root_doc_id for x in decode_items(d)))
+            dup_doc = await run_test(session, "O10 duplicate_document", "duplicate_document", {
+                "projectId": bid, "docId": root_doc_id, "title": make_name("DuplicatedDoc"),
+            })
+            dup_doc_items = dup_doc.get("docs", []) if isinstance(dup_doc, dict) else []
+            dup_doc_id = str(dup_doc_items[0].get("id")) if dup_doc_items else "0"
+            await run_test(session, "O11 reorder_document order", "reorder_document", {"projectId": bid, "docId": dup_doc_id, "order": 5.0},
+                           check=lambda d: isinstance(d, dict) and float(d.get("order", -1)) == 5.0)
+            await run_test(session, "O12 reorder_document move", "reorder_document", {"projectId": bid, "docId": child_doc_id, "parentId": dup_doc_id, "order": 1.0},
+                           check=lambda d: isinstance(d, dict) and str(d.get("parent_id")) == dup_doc_id)
+            await run_test(session, "O13 share_document", "share_document", {"projectId": bid, "docId": root_doc_id},
+                           check=lambda d: isinstance(d, dict) and bool(d.get("uuid")))
+            await run_test(session, "O14 update_document_share", "update_document_share", {"projectId": bid, "docId": root_doc_id, "include_subtree": True})
+            await run_test(session, "O15 unshare_document", "unshare_document", {"projectId": bid, "docId": root_doc_id})
+            await run_test(session, "O16 delete_document_by_id child", "delete_document_by_id", {"projectId": bid, "docId": child_doc_id})
+            await run_test(session, "O17 delete_document_by_id duplicate", "delete_document_by_id", {"projectId": bid, "docId": dup_doc_id})
+            await run_test(session, "O18 delete_document_by_id root", "delete_document_by_id", {"projectId": bid, "docId": root_doc_id})
+            await run_test(session, "O19 list_all_documents after delete", "list_all_documents", {"projectId": bid, "include_all_fields": True},
+                           check=lambda d: not any(str(x.get("id")) in {root_doc_id, child_doc_id, dup_doc_id} for x in decode_items(d)))
 
             log("=== Phase 7: Exports, Jobs, Duplication ===")
             export = await run_test(session, "J1 export_view", "export_view", {"viewId": vid, "exportAs": "json"})

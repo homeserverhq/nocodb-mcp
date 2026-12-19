@@ -1168,6 +1168,170 @@ async def duplicate_field(projectId: str, fieldId: str, excludeData: bool = Fals
 
 
 # =============================================================================
+# Documents (CE core Documents via internal UI operations API)
+# =============================================================================
+
+@mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="List All Documents", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def list_all_documents(projectId: str, workspaceId: str = "", parentId: str = "", include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """List documents inside a project's Documents tree.
+
+    Args:
+        projectId: The unique ID of the project.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        parentId: Optional parent document ID. Omit to list all documents as a flat array; use "root" for top-level documents or a document ID for its direct children.
+        include_all_fields: Default False (common fields only). Set True for all fields including metadata and timestamps.
+    """
+    data = await get_client().list_all_documents(projectId, workspaceId or None, include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, parentId=parentId, api_key=get_user_token())
+    return _toon_collection(data)
+
+
+@mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="Get Document By Id", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def get_document_by_id(projectId: str, docId: str, workspaceId: str = "", include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """Get a single document by ID, including its ProseMirror content when include_all_fields is True.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        include_all_fields: Default False (common fields only). Set True to include content, meta and timestamps.
+    """
+    return await get_client().get_document_by_id(projectId, docId, workspaceId or None, include_all_fields=include_all_fields, api_key=get_user_token())
+
+
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Create Document", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+async def create_document(projectId: str, title: str, workspaceId: str = "", content_json: str = "", meta_json: str = "", parentId: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Create a document in a project's Documents tree.
+
+    Args:
+        projectId: The unique ID of the project.
+        title: Document title.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        content_json: Optional JSON object with a ProseMirror/TipTap document node tree. Markdown and HTML strings are not parsed. Defaults to an empty document when omitted.
+            Example: {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello world"}]}]}
+        meta_json: Optional JSON object of document metadata such as icon, cover or settings. Example: {"icon":"file-text"}
+        parentId: Optional parent document ID. Omit for a root-level document; use "root" for root explicitly.
+    """
+    if content_json:
+        _parse_json_object(content_json, "content_json", allow_empty=False)
+    if meta_json:
+        _parse_json_object(meta_json, "meta_json", allow_empty=False)
+    data = await get_client().create_document(projectId, title, workspaceId or None, content_json=content_json, meta_json=meta_json, parentId=parentId, api_key=get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+    return data
+
+
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Update Document", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def update_document(projectId: str, docId: str, version: int, workspaceId: str = "", title: str = "", content_json: str = "", meta_json: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Update a document's title, ProseMirror content or metadata using optimistic concurrency.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document.
+        version: Current document version required for optimistic concurrency control.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        title: New document title. Omit to leave unchanged.
+        content_json: New JSON object with a ProseMirror/TipTap document node tree. Example: {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Updated text"}]}]}
+        meta_json: New JSON object of document metadata. Example: {"icon":"star"}
+    """
+    if content_json:
+        _parse_json_object(content_json, "content_json", allow_empty=False)
+    if meta_json:
+        _parse_json_object(meta_json, "meta_json", allow_empty=False)
+    return await get_client().update_document(projectId, docId, version, workspaceId or None, title=title, content_json=content_json, meta_json=meta_json, api_key=get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+
+
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Document By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+async def delete_document_by_id(projectId: str, docId: str, workspaceId: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Delete a document by ID.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document to delete.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+    """
+    return await get_client().delete_document_by_id(projectId, docId, workspaceId or None, api_key=get_user_token())
+
+
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Duplicate Document", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+async def duplicate_document(projectId: str, docId: str, workspaceId: str = "", title: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Duplicate a document, optionally with a new title.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document to duplicate.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        title: Optional title for the duplicated document.
+    """
+    return await get_client().duplicate_document(projectId, docId, workspaceId or None, title=title, api_key=get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+
+
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Reorder Or Move Document", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def reorder_document(projectId: str, docId: str, workspaceId: str = "", order: float = None, parentId: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Reorder a document among siblings or move it to another parent.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        order: New fractional sort order. Provide at least one of order or parentId.
+        parentId: New parent document ID, or "root" to move to the top level. Omit to keep the current parent.
+    """
+    return await get_client().reorder_document(projectId, docId, workspaceId or None, order=order, parentId=parentId, api_key=get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
+
+
+@mcp.tool(tags={"basic", "nocodb"}, annotations=ToolAnnotations(title="Search Documents", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def search_documents(projectId: str, search: str, workspaceId: str = "", include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
+    """Search documents in a project by title and content.
+
+    Args:
+        projectId: The unique ID of the project.
+        search: Text to search for in document titles and content.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+        include_all_fields: Default False (common fields only). Set True to include path, icon, full snippet and timestamps.
+    """
+    if not search.strip():
+        raise ValueError("search must not be empty")
+    data = await get_client().search_documents(projectId, search, workspaceId or None, include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, api_key=get_user_token())
+    return _toon_collection(data)
+
+
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Share Document", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def share_document(projectId: str, docId: str, workspaceId: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Enable public sharing for a document and return its share UUID.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+    """
+    return await get_client().share_document(projectId, docId, workspaceId or None, api_key=get_user_token())
+
+
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Update Document Share", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+async def update_document_share(projectId: str, docId: str, include_subtree: bool, workspaceId: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Update a document's public share settings.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document.
+        include_subtree: Whether child documents are included in the public share.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+    """
+    return await get_client().update_document_share(projectId, docId, include_subtree, workspaceId or None, api_key=get_user_token())
+
+
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Unshare Document", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+async def unshare_document(projectId: str, docId: str, workspaceId: str = "", ctx: Context = None) -> dict[str, Any]:
+    """Disable public sharing for a document.
+
+    Args:
+        projectId: The unique ID of the project.
+        docId: The unique ID of the document.
+        workspaceId: Optional workspace ID. Omit to use the first available workspace.
+    """
+    return await get_client().unshare_document(projectId, docId, workspaceId or None, api_key=get_user_token())
+
+
+# =============================================================================
 # Entry Point
 # =============================================================================
 

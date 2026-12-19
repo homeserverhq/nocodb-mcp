@@ -2,7 +2,7 @@
 
 This repository contains a Model Context Protocol (MCP) server that acts
 as a secure, multi-tenant proxy between an AI Assistant and the
-NocoDB backend API. It exposes **73 MCP tools** covering **10 resource domains** with full CRUD, schema management, sharing, hooks, and system operations.
+NocoDB backend API. It exposes **84 MCP tools** covering **11 resource domains** with full CRUD, schema management, sharing, hooks, documents, and system operations.
 
 ## ✨ Features
 
@@ -12,14 +12,14 @@ NocoDB backend API. It exposes **73 MCP tools** covering **10 resource domains**
 - **👥 Multi-Tenancy** — Uses Python `contextvars` to maintain thread-safe
   user identity isolation, ensuring all AI-driven actions are scoped to
   the authenticated user's permissions.
-- **📊 Full NocoDB Coverage** — 73 tools mapped to NocoDB
-  API endpoints across 10 resource domains.
+- **📊 Full NocoDB Coverage** — 84 tools mapped to NocoDB
+  API endpoints across 11 resource domains.
 - **⚡ TOON Optimization** — Bulk list responses are automatically compressed
   using TOON (Token-Optimized Object Notation) to reduce token consumption
   and maximize context window efficiency.
 - **🚀 Efficient Gets** — GET responses return only commonly used fields by
   default. Full objects are available via an `include_all_fields` flag.
-- **🧪 Comprehensive Testing** — 100 automated tests covering all tool domains,
+- **🧪 Comprehensive Testing** — 119 automated tests covering all tool domains,
   run via the test runner pipeline.
 - **🏷️ Tool Annotations** — All tools expose standard MCP ToolAnnotations hints
   (readOnlyHint, destructiveHint, idempotentHint, openWorldHint). The tags field carries
@@ -74,7 +74,7 @@ The MCP server serves at `http://nocodb-mcp:80/mcp` (Streamable HTTP).
 
 ## 🛠️ API Tool Mapping
 
-The server implements 73 MCP tools organized into the following categories:
+The server implements 84 MCP tools organized into the following categories:
 
 ### 📡 System & Workspaces (2 tools)
 - `check_server_status` — Check that the NocoDB backend is reachable and healthy
@@ -138,6 +138,19 @@ The server implements 73 MCP tools organized into the following categories:
 - `update_view_column` — Update a column configuration on a view
 - `show_all_view_columns` — Show all columns in a view
 - `hide_all_view_columns` — Hide all columns in a view
+
+### 📄 Documents (11 tools)
+- `list_all_documents` — List documents in a project, optionally under a parent document
+- `get_document_by_id` — Get a single document by ID, including content and metadata when requested
+- `create_document` — Create a document in a project
+- `update_document` — Update a document's title, content, or metadata
+- `delete_document_by_id` — Delete a document by ID
+- `duplicate_document` — Duplicate a document
+- `reorder_document` — Reorder a document or move it to another parent
+- `search_documents` — Search documents by title and content
+- `share_document` — Enable public sharing for a document
+- `update_document_share` — Update a document's public share settings
+- `unshare_document` — Disable public sharing for a document
 
 ### 🔗 Sharing (8 tools)
 - `list_shared_views` — List shared-view links for a table

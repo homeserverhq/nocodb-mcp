@@ -27,6 +27,8 @@ COMMON_FIELDS: dict[str, set[str]] = {
     "comment": {"id", "row_id", "created_by", "parent_comment_id", "fk_model_id"},
     "shared_view": {"id", "title", "view_id", "uuid", "fk_view_id"},
     "shared_base": {"id", "title", "uuid", "fk_workspace_id"},
+    "document": {"id", "title", "parent_id", "order", "version", "has_children"},
+    "document_search": {"id", "title", "parent_id", "match", "snippet"},
 }
 
 
@@ -939,6 +941,131 @@ class NocoDBClient:
             api_key,
             params={"urlOrPath": urlOrPath},
         )
+        return _denormalize_response(data)
+
+    # ------------------------------------------------------------------
+    # Documents (CE core Documents via internal UI operations API)
+    # ------------------------------------------------------------------
+    async def _internal_get_documents(self, workspaceId: Optional[str], projectId: str, operation: str, api_key: Optional[str] = None, **params: Any) -> Any:
+        resolved_workspace = await self.resolve_workspace_id(workspaceId, api_key)
+        query = {"operation": operation}
+        query.update(params)
+        data = await self.get(
+            f"/api/v2/internal/{resolved_workspace}/{projectId}",
+            api_key,
+            params=_clean_params(query) or {"operation": operation},
+        )
+        return data
+
+    async def _internal_post_documents(self, workspaceId: Optional[str], projectId: str, operation: str, payload: dict[str, Any], api_key: Optional[str] = None) -> Any:
+        resolved_workspace = await self.resolve_workspace_id(workspaceId, api_key)
+        return await self.post(
+            f"/api/v2/internal/{resolved_workspace}/{projectId}",
+            api_key,
+            params={"operation": operation},
+            json=payload,
+        )
+
+    async def list_all_documents(self, projectId: str, workspaceId: Optional[str] = None, include_all_fields: bool = False, parentId: str = "", api_key: Optional[str] = None) -> Any:
+        if parentId:
+            parent_value = "null" if parentId.lower() == "root" else parentId
+            data = await self._internal_get_documents(workspaceId, projectId, "documentList", api_key, parent_id=parent_value)
+        else:
+            data = await self._internal_get_documents(workspaceId, projectId, "documentListAll", api_key)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["document"])
+        return _denormalize_response(data)
+
+    async def get_document_by_id(self, projectId: str, docId: str, workspaceId: Optional[str] = None, include_all_fields: bool = False, api_key: Optional[str] = None) -> Any:
+        data = await self._internal_get_documents(workspaceId, projectId, "documentGet", api_key, docId=docId)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["document"])
+        return _denormalize_response(data)
+
+    async def create_document(self, projectId: str, title: str, workspaceId: Optional[str] = None, content_json: str = "", meta_json: str = "", parentId: str = "", api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
+        payload: dict[str, Any] = {"title": title}
+        if content_json:
+            content = json.loads(content_json)
+            if not isinstance(content, dict):
+                raise ValueError("content_json must be a JSON object (ProseMirror document node)")
+            payload["content"] = content
+        if meta_json:
+            meta = json.loads(meta_json)
+            if not isinstance(meta, dict):
+                raise ValueError("meta_json must be a JSON object")
+            payload["meta"] = meta
+        if parentId:
+            payload["parent_id"] = None if parentId.lower() == "root" else parentId
+        data = await self._internal_post_documents(workspaceId, projectId, "documentCreate", payload, api_key)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["document"])
+        return _denormalize_response(data)
+
+    async def update_document(self, projectId: str, docId: str, version: int, workspaceId: Optional[str] = None, title: str = "", content_json: str = "", meta_json: str = "", api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
+        payload: dict[str, Any] = {"docId": docId, "version": version}
+        if title:
+            payload["title"] = title
+        if content_json:
+            content = json.loads(content_json)
+            if not isinstance(content, dict):
+                raise ValueError("content_json must be a JSON object (ProseMirror document node)")
+            payload["content"] = content
+        if meta_json:
+            meta = json.loads(meta_json)
+            if not isinstance(meta, dict):
+                raise ValueError("meta_json must be a JSON object")
+            payload["meta"] = meta
+        data = await self._internal_post_documents(workspaceId, projectId, "documentUpdate", payload, api_key)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["document"])
+        return _denormalize_response(data)
+
+    async def delete_document_by_id(self, projectId: str, docId: str, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
+        result = await self._internal_post_documents(workspaceId, projectId, "documentDelete", {"docId": docId}, api_key)
+        out: dict[str, Any] = {"deleted": True, "id": docId}
+        if isinstance(result, dict) and result.get("permanent") is not None:
+            out["permanent"] = bool(result["permanent"])
+        return out
+
+    async def duplicate_document(self, projectId: str, docId: str, workspaceId: Optional[str] = None, title: str = "", api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
+        payload: dict[str, Any] = {"docId": docId}
+        if title:
+            payload["title"] = title
+        data = await self._internal_post_documents(workspaceId, projectId, "documentDuplicate", payload, api_key)
+        if not include_all_fields and isinstance(data, dict) and isinstance(data.get("docs"), list):
+            data = dict(data)
+            data["docs"] = _filter_fields(data["docs"], COMMON_FIELDS["document"])
+        return _denormalize_response(data)
+
+    async def reorder_document(self, projectId: str, docId: str, workspaceId: Optional[str] = None, order: Optional[float] = None, parentId: str = "", api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
+        payload: dict[str, Any] = {"docId": docId}
+        if order is not None:
+            payload["order"] = order
+        if parentId:
+            payload["parent_id"] = None if parentId.lower() == "root" else parentId
+        if order is None and not parentId:
+            raise ValueError("At least one of order or parentId must be provided")
+        data = await self._internal_post_documents(workspaceId, projectId, "documentReorder", payload, api_key)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["document"])
+        return _denormalize_response(data)
+
+    async def search_documents(self, projectId: str, search: str, workspaceId: Optional[str] = None, include_all_fields: bool = False, api_key: Optional[str] = None) -> Any:
+        data = await self._internal_get_documents(workspaceId, projectId, "documentSearch", api_key, search=search)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["document_search"])
+        return _denormalize_response(data)
+
+    async def share_document(self, projectId: str, docId: str, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
+        data = await self._internal_post_documents(workspaceId, projectId, "documentShare", {"docId": docId}, api_key)
+        return _denormalize_response(data)
+
+    async def update_document_share(self, projectId: str, docId: str, include_subtree: bool, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
+        data = await self._internal_post_documents(workspaceId, projectId, "documentShareUpdate", {"docId": docId, "include_subtree": include_subtree}, api_key)
+        return _denormalize_response(data)
+
+    async def unshare_document(self, projectId: str, docId: str, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
+        data = await self._internal_post_documents(workspaceId, projectId, "documentUnshare", {"docId": docId}, api_key)
         return _denormalize_response(data)
 
     # ------------------------------------------------------------------
