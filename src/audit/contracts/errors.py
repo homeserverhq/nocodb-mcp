@@ -96,7 +96,9 @@ def not_found_and_repeat_idempotence(sc: Scenario) -> None:
         "projectId": base_id, "fieldId": probe_field,
     }, contains=NOT_FOUND)
 
-    # remove_field_options: repeat returns 400 validation error
+    # remove_field_options: removing a non-last choice repeats as a no-op, but
+    # removing the last remaining choice fails 400 validation both times
+    # (idempotentHint=False).
     opt_field = create_field(
         sc, base_id, table_id, "probe-options", "ProbeOptions",
         field_type="SingleSelect",
@@ -115,7 +117,16 @@ def not_found_and_repeat_idempotence(sc: Scenario) -> None:
         "choices_json": json.dumps(choices),
     })
     require(not first_option.is_error and not second_option.is_error,
-            "remove_field_options repeat should succeed/no-op (idempotentHint True)")
+            "remove_field_options repeat should succeed/no-op while another choice remains")
+    last_choice = [{"title": "Beta"}]
+    sc.expect_error("remove last field option fails", "remove_field_options", {
+        "projectId": base_id, "fieldId": opt_field,
+        "choices_json": json.dumps(last_choice),
+    }, contains=("400", "At least one option", "option"))
+    sc.expect_error("remove last field option repeat fails", "remove_field_options", {
+        "projectId": base_id, "fieldId": opt_field,
+        "choices_json": json.dumps(last_choice),
+    }, contains=("400", "At least one option", "option"))
 
     # delete_record_by_id: repeat 404
     temp_record = create_record(sc, base_id, table_id, {"Name": "Probe record"},
@@ -134,7 +145,7 @@ def not_found_and_repeat_idempotence(sc: Scenario) -> None:
         "viewId": probe_view,
     }, contains=NOT_FOUND)
 
-    # delete_filter_by_id: repeat succeeds/no-ops (idempotentHint=True)
+    # delete_filter_by_id: repeat returns error (idempotentHint=False)
     sc.call("create probe filter", "create_filter", {
         "projectId": base_id, "viewId": view_id,
         "field_id": ids.get("Status"), "operator": "eq", "value": "Open",

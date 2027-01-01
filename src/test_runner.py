@@ -807,6 +807,8 @@ async def main() -> None:
     print(f"| current | {passed} | {failed} | Current run |")
     print(f"\n---\n**Total tests:** {len(results)} | **PASSED:** {passed} | **FAILED:** {failed}")
     print("\n**ALL TESTS PASS**" if failed == 0 else "\n**TESTS FAILING**")
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

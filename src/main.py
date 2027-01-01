@@ -329,7 +329,7 @@ async def add_field_options(projectId: str, fieldId: str, choices_json: str, ctx
     return await get_client().add_field_options(projectId, fieldId, choices_json, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Remove Field Options", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Remove Field Options", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def remove_field_options(projectId: str, fieldId: str, choices_json: str, ctx: Context = None) -> dict[str, Any]:
     """Remove choices from a SingleSelect or MultiSelect field.
 

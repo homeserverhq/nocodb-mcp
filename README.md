@@ -17,9 +17,9 @@ NocoDB backend API. It exposes **84 MCP tools** covering **11 resource domains**
 - **⚡ TOON Optimization** — Bulk list responses are automatically compressed
   using TOON (Token-Optimized Object Notation) to reduce token consumption
   and maximize context window efficiency.
-- **🚀 Efficient Gets** — GET responses return only commonly used fields by
+- **⚡ Efficient Gets** — GET responses return only commonly used fields by
   default. Full objects are available via an `include_all_fields` flag.
-- **🧪 Comprehensive Testing** — 120 automated tests covering all tool domains,
+- **🧪 Comprehensive Testing** — 120+ automated tests covering all tool domains,
   run via the test runner pipeline.
 - **🏷️ Tool Annotations** — All tools expose standard MCP ToolAnnotations hints
   (readOnlyHint, destructiveHint, idempotentHint, openWorldHint). The tags field carries
@@ -30,7 +30,7 @@ NocoDB backend API. It exposes **84 MCP tools** covering **11 resource domains**
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `NOCODB_BASE_URL` | Yes | Docker-internal URL of the NocoDB API (e.g. `http://nocodb-app:8080`) |
-| `NOCODB_PUBLIC_URL` | Yes (env var implemented on every server) | Public-facing origin used for client-visible URLs returned by tools (e.g. `https://nocodb.example.com`). Defaults to `NOCODB_BASE_URL` when unset. See Section 3L. |
+| `NOCODB_PUBLIC_URL` | Yes | Public origin used for client-facing URLs; implemented on every server and defaults to `NOCODB_BASE_URL` when unset |
 | `MCP_SERVER_PORT` | Yes | Port number the MCP server listens on |
 | `ALLOW_ALL_AGGREGATE` | No | When `true`, aggregate listing tools honor the `include_all_fields` parameter. When `false` (default), the parameter is silently forced to `False` for aggregate list operations. |
 | `IS_STATEFUL` | No | When `true`, uses stateful Streamable HTTP with session tracking. When `false` (default), uses stateless mode. |
@@ -70,12 +70,9 @@ The MCP server serves at `http://nocodb-mcp:80/mcp` (Streamable HTTP).
 - **📋 `include_all_fields`** — The `include_all_fields` parameter (available
   on all `get_*` and `list_*` tools) controls whether all available fields
   are included in responses. Defaults to `False` for performance; set to
-  `True` only when additional fields are needed. On aggregate list tools it is
-  honored only when `ALLOW_ALL_AGGREGATE=true`; otherwise it is intentionally
-  ignored to bound response size.
+  `True` only when additional fields are needed.
 - **🔒 `ALLOW_ALL_AGGREGATE`** — Controls whether aggregate listing tools respect the `include_all_fields` parameter. When set to `false` (default), all aggregate list operations silently return only default fields regardless of the caller's request.
 - **⚡ TOON Compression** — All bulk list responses are automatically compressed using TOON (Token-Optimized Object Notation) to reduce token consumption by 30-60%.
-- **🌐 Public URL Rewriting** — Client-visible URLs returned by tools (attachment `path`/`signedPath` download links and shared-project share links) are rewritten to `NOCODB_PUBLIC_URL` (defaulting to `NOCODB_BASE_URL`) so internal Docker hostnames never leak outside the container; `get_attachment_download_url` accepts either the rewritten public URL or the raw backend path.
 - **📝 Required Fields & Defaults** — Each `create_*` tool requires specific key fields (e.g. `title` for resources). All other fields default to empty strings or reasonable values.
 
 ## 🛠️ API Tool Mapping

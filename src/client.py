@@ -151,32 +151,86 @@ def _origin(url: str) -> str:
 
 _URL_KEYS = {"url", "signedUrl", "shareUrl", "downloadUrl", "href", "link"}
 _PATH_KEYS = {"path", "signedPath"}
+_ANCHORED_PATH_PREFIXES = ("download/", "dltemp/")
 
 
-def _rewrite_url_string(value: str, base_origin: str, public_url: str, key: str) -> str:
+def _is_attachment_object(data: dict[str, Any]) -> bool:
+    keys = set(data)
+    return bool(keys & {"path", "signedPath"}) and bool(
+        keys & {"mimetype", "size", "signedUrl", "title"}
+    )
+
+
+def _rewrite_url_string(
+    value: str,
+    base_origin: str,
+    public_url: str,
+    key: str,
+    *,
+    record_fields: bool = False,
+    attachment: bool = False,
+) -> str:
+    if record_fields and not attachment:
+        return value
+    if key not in _URL_KEYS and key not in _PATH_KEYS:
+        return value
     if value == base_origin:
         return public_url
     if value.startswith(base_origin + "/"):
         return public_url + value[len(base_origin):]
-    if key in _PATH_KEYS and (
-        value.startswith("download/") or value.startswith("dltemp/") or value.startswith("/")
-    ):
-        return public_url + ("" if value.startswith("/") else "/") + value
-    if key in _URL_KEYS and value.startswith("/"):
-        return public_url + value
+    if value.startswith(_ANCHORED_PATH_PREFIXES):
+        return public_url + "/" + value.lstrip("/")
     return value
 
 
-def _rewrite_public_urls(data: Any, base_url: str, public_url: str, key: str = "") -> Any:
+def _rewrite_public_urls(
+    data: Any,
+    base_url: str,
+    public_url: str,
+    key: str = "",
+    *,
+    record_fields: bool = False,
+    attachment: bool = False,
+) -> Any:
     if isinstance(data, dict):
-        return {
-            k: _rewrite_public_urls(v, base_url, public_url, str(k))
-            for k, v in data.items()
-        }
+        is_attachment = _is_attachment_object(data)
+        result: dict[str, Any] = {}
+        for child_key, child_value in data.items():
+            child_record_fields = record_fields or (
+                str(child_key) == "fields"
+                and isinstance(child_value, dict)
+                and not is_attachment
+            )
+            result[child_key] = _rewrite_public_urls(
+                child_value,
+                base_url,
+                public_url,
+                str(child_key),
+                record_fields=child_record_fields,
+                attachment=is_attachment,
+            )
+        return result
     if isinstance(data, list):
-        return [_rewrite_public_urls(v, base_url, public_url, key) for v in data]
+        return [
+            _rewrite_public_urls(
+                item,
+                base_url,
+                public_url,
+                key,
+                record_fields=record_fields,
+                attachment=attachment,
+            )
+            for item in data
+        ]
     if isinstance(data, str):
-        return _rewrite_url_string(data, _origin(base_url), public_url, key)
+        return _rewrite_url_string(
+            data,
+            _origin(base_url),
+            public_url,
+            key,
+            record_fields=record_fields,
+            attachment=attachment,
+        )
     return data
 
 

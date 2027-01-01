@@ -104,19 +104,259 @@ class NocoDBAdapter:
 
     # -- snapshot ----------------------------------------------------------
 
-    def snapshot(self) -> dict[str, Any]:
-        workspaces = self._get("/api/v3/meta/workspaces")
-        ws_list = workspaces.get("list", []) if isinstance(workspaces, dict) else []
-        ws_ids = {str(w.get("id")) for w in ws_list if w.get("id")}
-        bases = self._list_bases()
+    RESOURCE_TYPES = (
+        "workspaces", "bases", "tables", "fields", "records", "views",
+        "columns", "filters", "sorts", "hooks", "comments", "documents",
+        "shared_views", "shared_projects",
+    )
+
+    @staticmethod
+    def _list_from(data: Any) -> list[Any]:
+        if isinstance(data, dict):
+            for key in ("list", "records", "items", "results"):
+                value = data.get(key)
+                if isinstance(value, list):
+                    return value
+            return []
+        return data if isinstance(data, list) else []
+
+    @staticmethod
+    def _empty_resources() -> dict[str, dict[str, Any]]:
         return {
-            "workspaces": {"ids": ws_ids, "count": len(ws_ids)},
-            "bases": {
-                "ids": {str(b.get("id")) for b in bases if b.get("id")},
-                "titles": {str(b.get("id")): str(b.get("title") or "") for b in bases if b.get("id")},
-                "count": len(bases),
-            },
+            name: {"ids": set(), "titles": {}, "count": 0}
+            for name in NocoDBAdapter.RESOURCE_TYPES
         }
+
+    @staticmethod
+    def _add_resource(resources: dict[str, dict[str, Any]], name: str,
+                      key: Any, title: Any = "") -> None:
+        text_key = str(key)
+        resources[name]["ids"].add(text_key)
+        if title:
+            resources[name]["titles"][text_key] = str(title)
+
+    @staticmethod
+    def _walk_filter_nodes(data: Any) -> list[dict[str, Any]]:
+        nodes: list[dict[str, Any]] = []
+
+        def walk(node: Any) -> None:
+            if isinstance(node, dict):
+                if node.get("id") is not None and (
+                    "field_id" in node or "operator" in node
+                    or "filters" in node or "group_operator" in node
+                ):
+                    nodes.append(node)
+                children = node.get("filters")
+                if isinstance(children, list):
+                    for child in children:
+                        walk(child)
+            elif isinstance(node, list):
+                for item in node:
+                    walk(item)
+
+        if isinstance(data, dict) and isinstance(data.get("list"), list):
+            walk(data["list"])
+        else:
+            walk(data)
+        return nodes
+
+    def snapshot(self) -> dict[str, Any]:
+        resources = self._empty_resources()
+        errors: dict[str, str] = {}
+
+        def fetch(label: str, fn: Any, default: Any) -> Any:
+            try:
+                return fn()
+            except Exception as exc:
+                errors[label] = f"{type(exc).__name__}: {exc}"[:300]
+                return default
+
+        workspaces = fetch(
+            "workspaces", lambda: self._get("/api/v3/meta/workspaces"), {}
+        )
+        ws_list = self._list_from(workspaces)
+        if not self.workspace_id and ws_list:
+            self.workspace_id = str(ws_list[0].get("id") or "")
+        for workspace in ws_list:
+            if isinstance(workspace, dict) and workspace.get("id"):
+                self._add_resource(
+                    resources, "workspaces", workspace["id"],
+                    workspace.get("title") or "",
+                )
+
+        bases = fetch("bases", lambda: self._list_bases(), [])
+        for base in bases:
+            if not isinstance(base, dict) or base.get("id") is None:
+                continue
+            base_id = str(base["id"])
+            base_title = str(base.get("title") or "")
+            self._add_resource(resources, "bases", base_id, base_title)
+            workspace_id = self.workspace_id
+
+            documents = fetch(
+                f"documents:{base_id}",
+                lambda b=base_id: self._get(
+                    f"/api/v2/internal/{workspace_id}/{b}",
+                    params={"operation": "documentListAll"},
+                ),
+                [],
+            )
+            for document in self._list_from(documents):
+                if isinstance(document, dict) and document.get("id") is not None:
+                    self._add_resource(
+                        resources, "documents",
+                        f"{base_id}:{document['id']}", document.get("title") or "",
+                    )
+
+            shared_base = fetch(
+                f"shared_projects:{base_id}",
+                lambda b=base_id: self._get(f"/api/v2/meta/bases/{b}/shared"),
+                {},
+            )
+            if isinstance(shared_base, dict) and shared_base.get("uuid"):
+                self._add_resource(
+                    resources, "shared_projects",
+                    f"{base_id}:{shared_base['uuid']}", base_title,
+                )
+
+            tables = fetch(
+                f"tables:{base_id}",
+                lambda b=base_id: self._get(f"/api/v3/meta/bases/{b}/tables"),
+                [],
+            )
+            for table in self._list_from(tables):
+                if not isinstance(table, dict) or table.get("id") is None:
+                    continue
+                table_id = str(table["id"])
+                table_title = str(table.get("title") or "")
+                table_key = f"{base_id}:{table_id}"
+                self._add_resource(resources, "tables", table_key, table_title)
+
+                detail = fetch(
+                    f"fields:{table_key}",
+                    lambda b=base_id, t=table_id: self._get(
+                        f"/api/v3/meta/bases/{b}/tables/{t}"
+                    ),
+                    {},
+                )
+                fields = detail.get("fields") if isinstance(detail, dict) else []
+                for field in fields or []:
+                    if isinstance(field, dict) and field.get("id") is not None:
+                        self._add_resource(
+                            resources, "fields",
+                            f"{table_key}:{field['id']}", field.get("title") or "",
+                        )
+
+                records = fetch(
+                    f"records:{table_key}",
+                    lambda b=base_id, t=table_id: self._get(
+                        f"/api/v3/data/{b}/{t}/records",
+                        params={"page": 1, "pageSize": 1000},
+                    ),
+                    {},
+                )
+                for record in self._list_from(records):
+                    if not isinstance(record, dict) or record.get("id") is None:
+                        continue
+                    record_id = str(record["id"])
+                    record_key = f"{table_key}:{record_id}"
+                    self._add_resource(resources, "records", record_key)
+
+                    comments = fetch(
+                        f"comments:{record_key}",
+                        lambda t=table_id, r=record_id: self._get(
+                            "/api/v2/meta/comments",
+                            params={"fk_model_id": t, "row_id": r},
+                        ),
+                        {},
+                    )
+                    for comment in self._list_from(comments):
+                        if isinstance(comment, dict) and comment.get("id") is not None:
+                            self._add_resource(
+                                resources, "comments",
+                                f"{record_key}:{comment['id']}",
+                            )
+
+                views = fetch(
+                    f"views:{table_key}",
+                    lambda t=table_id: self._get(f"/api/v2/meta/tables/{t}/views"),
+                    {},
+                )
+                for view in self._list_from(views):
+                    if not isinstance(view, dict) or view.get("id") is None:
+                        continue
+                    view_id = str(view["id"])
+                    view_key = f"{table_key}:{view_id}"
+                    self._add_resource(
+                        resources, "views", view_key, view.get("title") or ""
+                    )
+
+                    columns = fetch(
+                        f"columns:{view_key}",
+                        lambda v=view_id: self._get(f"/api/v2/meta/views/{v}/columns"),
+                        {},
+                    )
+                    for column in self._list_from(columns):
+                        if isinstance(column, dict) and column.get("id") is not None:
+                            self._add_resource(
+                                resources, "columns",
+                                f"{view_key}:{column['id']}", column.get("title") or "",
+                            )
+
+                    filters = fetch(
+                        f"filters:{view_key}",
+                        lambda b=base_id, v=view_id: self._get(
+                            f"/api/v3/meta/bases/{b}/views/{v}/filters"
+                        ),
+                        {},
+                    )
+                    for node in self._walk_filter_nodes(filters):
+                        self._add_resource(
+                            resources, "filters", f"{view_key}:{node['id']}"
+                        )
+
+                    sorts = fetch(
+                        f"sorts:{view_key}",
+                        lambda b=base_id, v=view_id: self._get(
+                            f"/api/v3/meta/bases/{b}/views/{v}/sorts"
+                        ),
+                        {},
+                    )
+                    for sort in self._list_from(sorts):
+                        if isinstance(sort, dict) and sort.get("id") is not None:
+                            self._add_resource(
+                                resources, "sorts", f"{view_key}:{sort['id']}"
+                            )
+
+                hooks = fetch(
+                    f"hooks:{table_key}",
+                    lambda t=table_id: self._get(f"/api/v2/meta/tables/{t}/hooks"),
+                    {},
+                )
+                for hook in self._list_from(hooks):
+                    if isinstance(hook, dict) and hook.get("id") is not None:
+                        self._add_resource(
+                            resources, "hooks",
+                            f"{table_key}:{hook['id']}", hook.get("title") or "",
+                        )
+
+                shared_views = fetch(
+                    f"shared_views:{table_key}",
+                    lambda t=table_id: self._get(f"/api/v2/meta/tables/{t}/share"),
+                    {},
+                )
+                for share in self._list_from(shared_views):
+                    if isinstance(share, dict):
+                        share_id = share.get("uuid") or share.get("view_id") or share.get("id")
+                        if share_id is not None:
+                            self._add_resource(
+                                resources, "shared_views",
+                                f"{table_key}:{share_id}", share.get("title") or "",
+                            )
+
+        for entry in resources.values():
+            entry["count"] = len(entry["ids"])
+        return {"resources": resources, "errors": errors}
 
     # -- preflight / tenant ------------------------------------------------
 
@@ -244,37 +484,37 @@ class NocoDBAdapter:
 
     def residue(self, run_id: str) -> dict[str, Any]:
         prefix = f"MCPAudit-{run_id}-"
-        after = self.snapshot()
-        before = self.snapshot_before or {}
+        after_snapshot = self.snapshot()
+        after = after_snapshot["resources"]
+        errors: dict[str, str] = dict(after_snapshot.get("errors", {}))
+        before_snapshot = self.snapshot_before or {}
+        before = before_snapshot.get("resources", {})
+        for label, error in before_snapshot.get("errors", {}).items():
+            errors.setdefault(f"before:{label}", error)
         counts: dict[str, int] = {}
         examples: dict[str, list[str]] = {}
-        errors: dict[str, str] = {}
-        after_bases = after.get("bases", {})
-        titles = after_bases.get("titles", {})
-        matches = [
-            base_id for base_id, title in titles.items()
-            if title.startswith(prefix)
-        ]
-        counts["bases"] = len(matches)
-        if matches:
-            examples["bases"] = sorted(matches)[:5]
         count_diffs: dict[str, dict[str, int]] = {}
         missing_pre_existing: dict[str, list[str]] = {}
-        if before:
-            before_count = before.get("bases", {}).get("count", 0)
-            after_count = after_bases.get("count", 0)
-            if before_count != after_count:
-                count_diffs["bases"] = {"before": before_count, "after": after_count}
-            missing = sorted(
-                before.get("bases", {}).get("ids", set()) - after_bases.get("ids", set())
-            )
-            if missing:
-                missing_pre_existing["bases"] = missing[:10]
-            if before.get("workspaces", {}).get("count") != after.get("workspaces", {}).get("count"):
-                count_diffs["workspaces"] = {
-                    "before": before.get("workspaces", {}).get("count", 0),
-                    "after": after.get("workspaces", {}).get("count", 0),
-                }
+        for name, after_entry in after.items():
+            matches = [
+                key for key, title in after_entry.get("titles", {}).items()
+                if title.startswith(prefix)
+            ]
+            counts[name] = len(matches)
+            if matches:
+                examples[name] = sorted(matches)[:5]
+            if before and name in before:
+                before_entry = before[name]
+                if before_entry.get("count", 0) != after_entry.get("count", 0):
+                    count_diffs[name] = {
+                        "before": before_entry.get("count", 0),
+                        "after": after_entry.get("count", 0),
+                    }
+                missing = sorted(
+                    before_entry.get("ids", set()) - after_entry.get("ids", set())
+                )
+                if missing:
+                    missing_pre_existing[name] = missing[:10]
         return {
             "prefix": prefix,
             "counts": counts,
@@ -282,7 +522,14 @@ class NocoDBAdapter:
             "errors": errors,
             "count_diffs": count_diffs,
             "missing_pre_existing": missing_pre_existing,
-            "side_effects": {},
+            "side_effects": {
+                "jobs": (
+                    "NocoDB async export/duplicate job entries (list_jobs) are "
+                    "backend-internal ephemeral records scoped to the fixture base "
+                    "with no separate delete API; they are removed when the fixture "
+                    "base is deleted, verified by the bases snapshot/residue gate."
+                ),
+            },
         }
 
     def close(self) -> None:

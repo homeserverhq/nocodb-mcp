@@ -42,6 +42,10 @@ def hooks_and_comments_lifecycle(sc: Scenario) -> None:
                               "hooks-record")
 
     hook_id = create_hook(sc, table_id, "hook")
+    sc.skip("external webhook delivery", "",
+            "External webhook delivery to the public internet is not exercised: "
+            "fixtures create hooks inactive against https://example.invalid/... "
+            "and never fire them (Section 6.8 D8).")
     list_hooks = sc.call("list hooks include own", "list_all_hooks", {"tableId": table_id})
     require(any(str(h.get("id")) == hook_id for h in find_items(list_hooks)
                 if isinstance(h, dict)),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from ..expect import (
+    aggregate_flag,
     as_dict,
     check_keys_subset,
     find_items,
@@ -61,6 +62,10 @@ def records_links_attachments(sc: Scenario) -> None:
     related_table = create_table(sc, base_id, "related", related_fields)
     attach_field = create_field(sc, base_id, main_table, "attachment-field",
                                 "Attachment", field_type="Attachment")
+    create_field(sc, base_id, main_table, "record-path-field", "path",
+                 field_type="SingleLineText")
+    create_field(sc, base_id, main_table, "record-url-field", "url",
+                 field_type="SingleLineText")
     link_field = create_field(
         sc, base_id, main_table, "link-field", "Linked",
         field_type="LinkToAnotherRecord",
@@ -78,6 +83,7 @@ def records_links_attachments(sc: Scenario) -> None:
     record_id = create_record(sc, base_id, main_table, {
         "Name": "Alpha", "Status": "Open", "Score": 5,
         "DueDate": "2026-06-22T15:00:00-04:00", "Notes": "First record",
+        "path": "/local/file.txt", "url": "/local/url.txt",
     }, "main-record")
 
     default_record = as_dict(sc.call("get record default", "get_record_by_id", {
@@ -95,6 +101,16 @@ def records_links_attachments(sc: Scenario) -> None:
             "get_record_by_id full response missing Name value")
     require((full_record.get("fields") or {}).get("Notes") == "First record",
             "get_record_by_id full response missing Notes value")
+    require((full_record.get("fields") or {}).get("path") == "/local/file.txt",
+            "record field named path was rewritten: "
+            f"{(full_record.get('fields') or {}).get('path')!r}")
+    require((full_record.get("fields") or {}).get("url") == "/local/url.txt",
+            "record field named url was rewritten: "
+            f"{(full_record.get('fields') or {}).get('url')!r}")
+    default_path = (default_record.get("fields") or {}).get("path")
+    if default_path is not None:
+        require(default_path == "/local/file.txt",
+                f"default projection rewrote record field path: {default_path!r}")
 
     list_call = sc.call("list records include own", "list_all_records", {
         "projectId": base_id, "tableId": main_table,
@@ -220,6 +236,12 @@ def records_links_attachments(sc: Scenario) -> None:
         "linkFieldId": link_field,
         "recordId": record_id,
     }, item_normalizer=flatten_record, expect_expansion=False)
+    if aggregate_flag():
+        sc.skip("list_all_linked_records expansion assertion", "",
+                "NocoDB CE linked-records endpoint returns only the display field "
+                "in both default and full projections, so there are no additional "
+                "fields to expand; the aggregate gate is still asserted by "
+                "check_aggregate_list")
 
     sc.call("unlink records", "unlink_records", {
         "projectId": base_id,

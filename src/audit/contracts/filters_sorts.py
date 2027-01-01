@@ -141,6 +141,11 @@ def filters_and_sorts_lifecycle(sc: Scenario) -> None:
     check_aggregate_list(sc, "list sorts gate", "list_all_sorts", {
         "projectId": base_id, "viewId": view_id,
     }, expect_expansion=False)
+    if aggregate_flag():
+        sc.skip("list_all_sorts expansion assertion", "",
+                "NocoDB CE sort objects expose only id/field_id/direction in both "
+                "default and full projections, so there are no additional fields "
+                "to expand; the aggregate gate is still asserted by check_aggregate_list")
 
     sc.call("update sort", "update_sort", {
         "projectId": base_id,

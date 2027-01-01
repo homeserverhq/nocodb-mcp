@@ -100,8 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list-domains", action="store_true",
                         help="List registered domains and exit")
     parser.add_argument("--url", help="MCP endpoint (default: MCP_URL env)")
-    parser.add_argument("--report", default="/tmp/immich-audit.md")
-    parser.add_argument("--json", dest="json_path", default="/tmp/immich-audit.json")
+    parser.add_argument("--report", default="/tmp/nocodb-audit.md")
+    parser.add_argument("--json", dest="json_path", default="/tmp/nocodb-audit.json")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--no-tenant", action="store_true",
                         help="Do not create a disposable second user")
@@ -199,23 +199,26 @@ def main(argv: list[str] | None = None) -> int:
               f"{row['SKIP']} | {row['WARN']} |")
     print(f"| Total | {total_pass} | {total_fail} | {total_skip} | {total_warn} |")
     print("")
-    print(f"Coverage: {cov['declared']}/{cov['live']} tools declared, "
-          f"{cov['called']} called, {cov['skipped']} explicitly skipped")
-    if cov["missing_contracts"]:
-        print(f"Missing contracts: {len(cov['missing_contracts'])}")
-        for name in cov["missing_contracts"]:
-            print(f"  - {name}")
-    if cov["unknown_contract_tools"]:
-        print(f"Unknown contract tools: {cov['unknown_contract_tools']}")
-    if cov["uncalled"]:
-        print(f"Declared but not called: {len(cov['uncalled'])}")
-        for name in cov["uncalled"]:
-            print(f"  - {name}")
-    if cov["unexercised_nested"]:
-        print(f"Nested parameters never exercised: "
-              f"{len(cov['unexercised_nested'])}")
-        for name in cov["unexercised_nested"][:30]:
-            print(f"  - {name}")
+    if args.l0:
+        print("Coverage: schema-only run (contract coverage not evaluated)")
+    else:
+        print(f"Coverage: {cov['declared']}/{cov['live']} tools declared, "
+              f"{cov['called']} called, {cov['skipped']} explicitly skipped")
+        if cov["missing_contracts"]:
+            print(f"Missing contracts: {len(cov['missing_contracts'])}")
+            for name in cov["missing_contracts"]:
+                print(f"  - {name}")
+        if cov["unknown_contract_tools"]:
+            print(f"Unknown contract tools: {cov['unknown_contract_tools']}")
+        if cov["uncalled"]:
+            print(f"Declared but not called: {len(cov['uncalled'])}")
+            for name in cov["uncalled"]:
+                print(f"  - {name}")
+        if cov["unexercised_nested"]:
+            print(f"Nested parameters never exercised: "
+                  f"{len(cov['unexercised_nested'])}")
+            for name in cov["unexercised_nested"][:30]:
+                print(f"  - {name}")
     print(f"Report: {args.report}")
     print(f"JSON:   {args.json_path}")
 

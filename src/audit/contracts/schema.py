@@ -28,7 +28,7 @@ DESTRUCTIVE_EXTRA = {
 }
 
 IDEMPOTENT_DELETE_ALLOWLIST = {
-    "delete_shared_view", "delete_shared_project", "remove_field_options",
+    "delete_shared_view", "delete_shared_project",
 }
 
 

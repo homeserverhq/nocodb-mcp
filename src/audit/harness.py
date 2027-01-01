@@ -20,8 +20,10 @@ MUTATING_PREFIXES = (
     "unshare_",
 )
 TARGET_KEYS = {
-    "id", "ids", "projectId", "tableId", "fieldId", "viewId", "recordId",
-    "linkFieldId", "docId", "commentId", "hookId", "columnId", "parentId",
+    "id", "ids", "workspaceId", "projectId", "tableId", "fieldId", "field_id",
+    "viewId", "view_id", "recordId", "relatedRecordIds", "linkFieldId",
+    "docId", "commentId", "hookId", "columnId", "fk_column_id", "parentId",
+    "parent_id", "parent_comment_id", "display_field_id",
 }
 IMPLICIT_SCOPE_TOOLS: set[str] = set()
 
@@ -188,7 +190,8 @@ class Scenario:
                         needle in call.error.lower()
                         for needle in (
                             "404", "not found", "not exist", "does not exist",
-                            "already deleted", "400", "bad request", "422",
+                            "already deleted", "already removed", "no such",
+                            "not present",
                         )
                     )
                     if not benign:
@@ -200,17 +203,38 @@ class Scenario:
                 self._record(f"cleanup {tool}", tool, "FAIL",
                              f"{type(exc).__name__}: {exc}", 0.0, args)
 
+    @staticmethod
+    def _is_target_key(key: str) -> bool:
+        return (
+            key in TARGET_KEYS
+            or key.endswith("Id")
+            or key.endswith("_id")
+            or key.endswith("Ids")
+            or key.endswith("_ids")
+        )
+
+    def _collect_value_targets(self, value: Any, targets: list[str]) -> None:
+        if isinstance(value, str):
+            if value:
+                targets.append(value)
+        elif isinstance(value, bool):
+            return
+        elif isinstance(value, (int, float)):
+            targets.append(str(value))
+        elif isinstance(value, (list, tuple, set)):
+            for item in value:
+                self._collect_value_targets(item, targets)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if self._is_target_key(str(key)):
+                    self._collect_value_targets(item, targets)
+
     def _collect_targets(self, args: dict[str, Any]) -> list[str]:
         targets: list[str] = []
         for key, value in args.items():
-            if key not in TARGET_KEYS:
+            if not self._is_target_key(str(key)):
                 continue
-            if isinstance(value, str):
-                targets.append(value)
-            elif isinstance(value, (int, float)):
-                targets.append(str(value))
-            elif isinstance(value, list):
-                targets.extend(str(item) for item in value)
+            self._collect_value_targets(value, targets)
         return targets
 
     def _guard(self, tool: str, args: dict[str, Any]) -> None:
