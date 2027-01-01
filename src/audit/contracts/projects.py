@@ -42,7 +42,7 @@ def project_crud_projection(sc: Scenario) -> None:
     created = as_dict(created_call)
     project_id = str(created.get("id") or "")
     require(bool(project_id), "create_project returned no id")
-    sc.own(project_id)
+    sc.own_ref("project", "", project_id)
     sc.cleanup("delete_project_by_id", {"projectId": project_id})
 
     default_call = sc.call("get project default", "get_project_by_id", {

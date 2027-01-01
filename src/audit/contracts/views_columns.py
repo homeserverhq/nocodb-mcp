@@ -38,7 +38,8 @@ def views_and_columns_lifecycle(sc: Scenario) -> None:
     require(bool(name_id), "fixture table has no Name field")
     default_view = str((table.get("views") or [{}])[0].get("id") or "")
     require(bool(default_view), "fixture table has no default view")
-    sc.own(default_view, *ids.values())
+    sc.own_ref("view", f"{base_id}:{table_id}", default_view)
+    sc.own_ref("field", f"{base_id}:{table_id}", *ids.values())
 
     list_views = sc.call("list views include own", "list_all_views", {"tableId": table_id})
     require(any(str(v.get("id")) == default_view for v in find_items(list_views)
@@ -77,7 +78,7 @@ def views_and_columns_lifecycle(sc: Scenario) -> None:
     })
     require(as_dict(column_call) is not None, "add_view_column response is empty")
     column_id = first_id(column_call)
-    sc.own(column_id)
+    sc.own_ref("column", f"{base_id}:{table_id}:{default_view}", column_id)
 
     columns_default = sc.call("list columns default", "list_view_columns", {
         "viewId": default_view,

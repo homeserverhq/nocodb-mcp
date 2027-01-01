@@ -52,7 +52,7 @@ def create_base(sc: Scenario, suffix: str = "base", title: str | None = None) ->
         },
     )
     base_id = first_id(call)
-    sc.own(base_id)
+    sc.own_ref("project", "", base_id)
     sc.cleanup("delete_project_by_id", {"projectId": base_id})
     return base_id
 
@@ -74,7 +74,7 @@ def create_table(
         args["fields_json"] = json.dumps(fields)
     call = sc.call(f"create table {suffix}", "create_table", args)
     table_id = first_id(call)
-    sc.own(table_id)
+    sc.own_ref("table", base_id, table_id)
     sc.cleanup("delete_table_by_id", {"projectId": base_id, "tableId": table_id})
     return table_id
 
@@ -123,7 +123,11 @@ def create_field(
         args["options_json"] = json.dumps(options)
     call = sc.call(f"create field {suffix}", "create_field", args)
     field_id = first_id(call)
-    sc.own(field_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", field_id)
+    if field_type == "LinkToAnotherRecord" and options and options.get("related_table_id"):
+        sc.register_link_field(
+            base_id, table_id, title, str(options["related_table_id"]), field_id
+        )
     sc.cleanup("delete_field_by_id", {
         "projectId": base_id, "fieldId": field_id,
     })
@@ -142,7 +146,7 @@ def create_record(sc: Scenario, base_id: str, table_id: str,
         },
     )
     record_id = first_id(call)
-    sc.own(record_id)
+    sc.own_ref("record", f"{base_id}:{table_id}", record_id)
     sc.cleanup("delete_record_by_id", {
         "projectId": base_id, "tableId": table_id, "recordId": record_id,
     })
@@ -157,7 +161,8 @@ def create_view(sc: Scenario, table_id: str, suffix: str = "view",
         {"tableId": table_id, "title": title or sc.fixture(suffix), "type": view_type},
     )
     view_id = first_id(call)
-    sc.own(view_id)
+    base_id = sc.run.table_base.get(table_id, "")
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id)
     sc.cleanup("delete_view_by_id", {"viewId": view_id})
     return view_id
 
@@ -183,7 +188,7 @@ def create_document(
         args["parentId"] = parent_id
     call = sc.call(f"create document {suffix}", "create_document", args)
     doc_id = first_id(call)
-    sc.own(doc_id)
+    sc.own_ref("document", base_id, doc_id)
     sc.cleanup("delete_document_by_id", {"projectId": base_id, "docId": doc_id})
     return doc_id
 
@@ -206,7 +211,8 @@ def create_hook(sc: Scenario, table_id: str, suffix: str = "hook") -> str:
         },
     )
     hook_id = first_id(call)
-    sc.own(hook_id)
+    base_id = sc.run.table_base.get(table_id, "")
+    sc.own_ref("hook", f"{base_id}:{table_id}", hook_id)
     sc.cleanup("delete_hook_by_id", {"hookId": hook_id})
     return hook_id
 
@@ -219,7 +225,8 @@ def create_comment(sc: Scenario, table_id: str, record_id: str,
         {"tableId": table_id, "recordId": record_id, "comment": text},
     )
     comment_id = first_id(call)
-    sc.own(comment_id)
+    base_id = sc.run.table_base.get(table_id, "")
+    sc.own_ref("comment", f"{base_id}:{table_id}:{record_id}", comment_id)
     sc.cleanup("delete_comment_by_id", {"commentId": comment_id})
     return comment_id
 

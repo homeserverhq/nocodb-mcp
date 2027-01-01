@@ -85,7 +85,8 @@ def not_found_and_repeat_idempotence(sc: Scenario) -> None:
     ids = field_ids(table)
     view_id = str((table.get("views") or [{}])[0].get("id") or "")
     require(bool(view_id), "fixture table has no default view")
-    sc.own(view_id, *ids.values())
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", *ids.values())
 
     # delete_field_by_id: repeat returns error (422)
     probe_field = create_field(sc, base_id, table_id, "probe-field", "ProbeField")
@@ -155,7 +156,7 @@ def not_found_and_repeat_idempotence(sc: Scenario) -> None:
     }))
     require(bool(nodes), "probe filter missing")
     filter_id = next((str(n.get("id")) for n in nodes if n.get("field_id")), str(nodes[0].get("id")))
-    sc.own(filter_id)
+    sc.own_ref("filter", f"{base_id}:{table_id}:{view_id}", filter_id)
     sc.call("delete filter first", "delete_filter_by_id", {
         "projectId": base_id, "viewId": view_id, "id": filter_id,
     })
@@ -169,7 +170,7 @@ def not_found_and_repeat_idempotence(sc: Scenario) -> None:
         "field_id": ids.get("Name"), "direction": "asc",
     })
     sort_id = first_id(sort_call)
-    sc.own(sort_id)
+    sc.own_ref("sort", f"{base_id}:{table_id}:{view_id}", sort_id)
     sc.call("delete sort first", "delete_sort_by_id", {
         "projectId": base_id, "viewId": view_id, "id": sort_id,
     })

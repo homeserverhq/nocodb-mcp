@@ -38,7 +38,7 @@ def shared_views_and_projects(sc: Scenario) -> None:
     table = get_table_full(sc, base_id, table_id)
     view_id = str((table.get("views") or [{}])[0].get("id") or "")
     require(bool(view_id), "fixture table has no default view")
-    sc.own(view_id)
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id)
 
     created_view = as_dict(sc.call("create shared view", "create_shared_view", {
         "viewId": view_id,

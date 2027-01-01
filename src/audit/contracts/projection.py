@@ -107,7 +107,7 @@ def single_get_projection_and_write_gate(sc: Scenario) -> None:
     }))
     field_id = str(created_field.get("id") or "")
     require(bool(field_id), "create_field returned no id")
-    sc.own(field_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", field_id)
     sc.cleanup("delete_field_by_id", {
         "projectId": base_id, "fieldId": field_id,
     })
@@ -153,7 +153,7 @@ def single_get_projection_and_write_gate(sc: Scenario) -> None:
     }))
     view_id_new = str(created_view.get("id") or "")
     require(bool(view_id_new), "create_view returned no id")
-    sc.own(view_id_new)
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id_new)
     sc.cleanup("delete_view_by_id", {"viewId": view_id_new})
     view_default, _ = _projection_pair(sc, "new view", "get_view_by_id", {
         "tableId": table_id, "viewId": view_id_new,
@@ -177,7 +177,7 @@ def single_get_projection_and_write_gate(sc: Scenario) -> None:
     }))
     hook_id_new = str(created_hook.get("id") or "")
     require(bool(hook_id_new), "create_hook returned no id")
-    sc.own(hook_id_new)
+    sc.own_ref("hook", f"{base_id}:{table_id}", hook_id_new)
     sc.cleanup("delete_hook_by_id", {"hookId": hook_id_new})
     hook_default, _ = _projection_pair(sc, "new hook", "get_hook_by_id", {
         "tableId": table_id, "hookId": hook_id_new,
@@ -351,7 +351,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     }))
     table_id = str(created_table.get("id") or "")
     require(bool(table_id), "create_table returned no id")
-    sc.own(table_id)
+    sc.own_ref("table", base_id, table_id)
     sc.cleanup("delete_table_by_id", {"projectId": base_id, "tableId": table_id})
     table_default = as_dict(sc.call("writegate table default", "get_table_by_id", {
         "projectId": base_id, "tableId": table_id,
@@ -373,7 +373,8 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     name_id = ids.get("Name")
     require(bool(status_id and name_id), "fixture table missing Status/Name fields")
     view_id = default_view_id(table)
-    sc.own(view_id, *ids.values())
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", *ids.values())
 
     created_field = as_dict(sc.call("create writegate field", "create_field", {
         "projectId": base_id,
@@ -384,7 +385,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     }))
     field_id = str(created_field.get("id") or "")
     require(bool(field_id), "create_field returned no id")
-    sc.own(field_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", field_id)
     sc.cleanup("delete_field_by_id", {"projectId": base_id, "fieldId": field_id})
     field_default = as_dict(sc.call("writegate field default", "get_field_by_id", {
         "projectId": base_id, "fieldId": field_id,
@@ -436,7 +437,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     }))
     record_id = str(created_record.get("id") or "")
     require(bool(record_id), "create_record returned no id")
-    sc.own(record_id)
+    sc.own_ref("record", f"{base_id}:{table_id}", record_id)
     sc.cleanup("delete_record_by_id", {
         "projectId": base_id, "tableId": table_id, "recordId": record_id,
     })
@@ -500,7 +501,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
                                       }))
     added_column_id = str(added_column.get("id") or "")
     require(bool(added_column_id), "add_view_column returned no id")
-    sc.own(added_column_id)
+    sc.own_ref("column", f"{base_id}:{table_id}:{view_id}", added_column_id)
     column_default_obj = next(
         (c for c in columns_default if isinstance(c, dict)
          and str(c.get("id")) == added_column_id), {})
@@ -526,7 +527,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     }))
     comment_id = str(created_comment.get("id") or "")
     require(bool(comment_id), "create_comment returned no id")
-    sc.own(comment_id)
+    sc.own_ref("comment", f"{base_id}:{table_id}:{record_id}", comment_id)
     sc.cleanup("delete_comment_by_id", {"commentId": comment_id})
     comments_default = find_items(sc.call("writegate comments default",
                                           "list_all_comments", {
@@ -567,7 +568,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     filter_node = _filter_node(as_dict(created_filter))
     filter_id = str(filter_node.get("id") or "")
     require(bool(filter_id), "create_filter returned no filter id")
-    sc.own(filter_id)
+    sc.own_ref("filter", f"{base_id}:{table_id}:{view_id}", filter_id)
     filters_default = decode_filter_root(sc.call(
         "writegate filters default", "list_all_filters", {
             "projectId": base_id, "viewId": view_id,
@@ -619,7 +620,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     }))
     sort_id = str(created_sort.get("id") or "")
     require(bool(sort_id), "create_sort returned no id")
-    sc.own(sort_id)
+    sc.own_ref("sort", f"{base_id}:{table_id}:{view_id}", sort_id)
     sorts_default = find_items(sc.call("writegate sorts default", "list_all_sorts", {
         "projectId": base_id, "viewId": view_id,
     }))
@@ -720,7 +721,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     }))
     hook_id = str(created_hook.get("id") or "")
     require(bool(hook_id), "create_hook returned no id")
-    sc.own(hook_id)
+    sc.own_ref("hook", f"{base_id}:{table_id}", hook_id)
     sc.cleanup("delete_hook_by_id", {"hookId": hook_id})
     hook_default = as_dict(sc.call("writegate hook default", "get_hook_by_id", {
         "tableId": table_id, "hookId": hook_id,
@@ -743,7 +744,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
                                        }))
     doc_id = str(created_document.get("id") or "")
     require(bool(doc_id), "create_document returned no id")
-    sc.own(doc_id)
+    sc.own_ref("document", base_id, doc_id)
     sc.cleanup("delete_document_by_id", {"projectId": base_id, "docId": doc_id})
     doc_default = as_dict(sc.call("writegate document default", "get_document_by_id", {
         "projectId": base_id, "docId": doc_id,
@@ -769,7 +770,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
                                           }))
     dup_id = str(duplicated_document.get("id") or "")
     require(bool(dup_id), "duplicate_document returned no id")
-    sc.own(dup_id)
+    sc.own_ref("document", base_id, dup_id)
     sc.cleanup("delete_document_by_id", {"projectId": base_id, "docId": dup_id})
     _check_gate(sc, flag, "duplicate_document", duplicated_document, None,
                 doc_default, doc_full)

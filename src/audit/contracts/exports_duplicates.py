@@ -33,13 +33,14 @@ def exports_jobs_duplicates(sc: Scenario) -> None:
     view_id = str((table.get("views") or [{}])[0].get("id") or "")
     name_id = field_ids(table).get("Name")
     require(bool(view_id and name_id), "fixture table missing view or Name field")
-    sc.own(view_id, name_id)
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", name_id)
 
     export_call = sc.call("export view", "export_view", {
         "viewId": view_id, "exportAs": "json",
     })
     export_job_id = first_id(export_call)
-    sc.own(export_job_id)
+    sc.own_ref("job", base_id, export_job_id)
 
     jobs_default = sc.call("list jobs default", "list_jobs", {"projectId": base_id})
     require(any(str(j.get("id")) == export_job_id for j in find_items(jobs_default)
@@ -56,7 +57,7 @@ def exports_jobs_duplicates(sc: Scenario) -> None:
         "excludeHooks": True,
     })
     dup_table_job = first_id(dup_table_call)
-    sc.own(dup_table_job)
+    sc.own_ref("job", base_id, dup_table_job)
     job = wait_for_job(sc, base_id, dup_table_job)
     require(job.get("status") == "completed",
             f"duplicate_table job did not complete: {job}")
@@ -68,7 +69,7 @@ def exports_jobs_duplicates(sc: Scenario) -> None:
                       and t.get("title") == sc.fixture("dup-table")), None)
     require(dup_table is not None, "duplicated table not found after job completion")
     dup_table_id = str(dup_table.get("id"))
-    sc.own(dup_table_id)
+    sc.own_ref("table", base_id, dup_table_id)
     sc.call("delete duplicated table", "delete_table_by_id", {
         "projectId": base_id, "tableId": dup_table_id,
     })
@@ -80,7 +81,7 @@ def exports_jobs_duplicates(sc: Scenario) -> None:
         "excludeData": True,
     })
     dup_field_job = first_id(dup_field_call)
-    sc.own(dup_field_job)
+    sc.own_ref("job", base_id, dup_field_job)
     field_job = wait_for_job(sc, base_id, dup_field_job)
     require(field_job.get("status") == "completed",
             f"duplicate_field job did not complete: {field_job}")
@@ -99,7 +100,7 @@ def exports_jobs_duplicates(sc: Scenario) -> None:
         "excludeHooks": True,
     })
     dup_base_job = first_id(dup_base_call)
-    sc.own(dup_base_job)
+    sc.own_ref("job", base_id, dup_base_job)
     base_job = wait_for_job(sc, base_id, dup_base_job)
     require(base_job.get("status") == "completed",
             f"duplicate_project job did not complete: {base_job}")
@@ -109,7 +110,7 @@ def exports_jobs_duplicates(sc: Scenario) -> None:
                      and b.get("title") == sc.fixture("dup-base")), None)
     require(dup_base is not None, "duplicated project not found after job completion")
     dup_base_id = str(dup_base.get("id"))
-    sc.own(dup_base_id)
+    sc.own_ref("project", "", dup_base_id)
     fetched = as_dict(sc.call("get duplicated project", "get_project_by_id", {
         "projectId": dup_base_id,
     }))

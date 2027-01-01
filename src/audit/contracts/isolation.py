@@ -27,9 +27,20 @@ def disposable_tenant_isolation(sc: Scenario) -> None:
     workspace_id = sorted(primary_ws_ids)[0]
 
     if "tenant" not in sc.run.clients:
-        sc.skip("second-user isolation", "",
-                "no disposable tenant configured (set NOCODB_ADMIN_EMAIL/NOCODB_ADMIN_PASSWORD "
-                "or AUDIT_SECOND_USER/AUDIT_SECOND_PASSWORD)")
+        if getattr(sc.run, "tenant_opted_out", False):
+            sc.skip("second-user isolation", "",
+                    "explicit operator opt-out (--no-tenant / AUDIT_TENANT=false)")
+            return
+        failure = ""
+        if sc.run.adapter is not None:
+            failure = getattr(sc.run.adapter, "tenant_failure", "")
+        sc._record(
+            "second-user isolation", "", "FAIL",
+            failure or ("no disposable tenant configured; set "
+                        "NOCODB_ADMIN_EMAIL/NOCODB_ADMIN_PASSWORD or "
+                        "AUDIT_SECOND_USER/AUDIT_SECOND_PASSWORD, or opt out "
+                        "explicitly with --no-tenant / AUDIT_TENANT=false"),
+        )
         return
 
     tenant_ws_call = sc.call("tenant workspaces", "list_all_workspaces", {},

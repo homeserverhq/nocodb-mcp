@@ -71,7 +71,7 @@ def tables_and_fields_crud(sc: Scenario) -> None:
     ids = field_ids(full_table)
     status_id = ids.get("Status")
     require(bool(status_id), "fixture table has no Status field")
-    sc.own(*ids.values())
+    sc.own_ref("field", f"{base_id}:{table_id}", *ids.values())
 
     temp_field = create_field(sc, base_id, table_id, "temp-field", "TempField")
     field_default = as_dict(sc.call("get field default", "get_field_by_id", {

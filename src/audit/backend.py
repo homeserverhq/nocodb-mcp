@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 
+from .harness import id_shape_tag
 from .mcp_client import AuditError
 
 
@@ -34,7 +35,9 @@ class NocoDBAdapter:
         self.snapshot_before: dict[str, Any] = {}
         self.tenant: dict[str, Any] | None = None
         self.tenant_api_key = ""
-        self.allowed_mutation_ids: set[str] = set()
+        self.tenant_failure = ""
+        self.tenant_opted_out = False
+        self.allowed_mutation_ids: set[tuple[str, str, str]] = set()
 
     # -- low level ---------------------------------------------------------
 
@@ -359,7 +362,18 @@ class NocoDBAdapter:
 
         for entry in resources.values():
             entry["count"] = len(entry["ids"])
-        return {"resources": resources, "errors": errors}
+        id_shapes: dict[str, list[str]] = {}
+        for name, entry in resources.items():
+            shapes = set()
+            for key in entry.get("ids", set()):
+                leaf = str(key).split(":")[-1]
+                if name == "filters" and leaf == "root":
+                    continue
+                tag = id_shape_tag(leaf)
+                if tag:
+                    shapes.add(tag)
+            id_shapes[name] = sorted(shapes)
+        return {"resources": resources, "errors": errors, "id_shapes": id_shapes}
 
     # -- preflight / tenant ------------------------------------------------
 
@@ -382,12 +396,14 @@ class NocoDBAdapter:
             warnings.append("no NocoDB workspace found for the primary user")
         if full:
             self.snapshot_before = self.snapshot()
-        tenant_enabled = os.getenv("AUDIT_TENANT", "true").lower() not in ("false", "0", "no")
-        if tenant_enabled:
+        self.tenant_failure = ""
+        opt_out = os.getenv("AUDIT_TENANT", "true").lower() in ("false", "0", "no")
+        self.tenant_opted_out = opt_out
+        if not opt_out:
             try:
                 self._setup_tenant(run_id)
             except Exception as exc:
-                warnings.append(f"disposable tenant setup failed: {exc}")
+                self.tenant_failure = f"disposable tenant setup failed: {exc}"
                 self.tenant = None
         return warnings
 

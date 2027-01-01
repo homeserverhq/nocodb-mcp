@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import contracts
 from .backend import NocoDBAdapter
-from .harness import Run
+from .harness import Run, parse_snapshot_ref
 from .mcp_client import AuditClient, token_from_env
 from .report import coverage, summarize, write_json, write_markdown
 
@@ -58,6 +58,13 @@ def _fingerprint() -> dict[str, str]:
         "MCP_URL": os.getenv("MCP_URL", ""),
         "NOCODB_PUBLIC_URL": os.getenv("NOCODB_PUBLIC_URL", ""),
     }
+
+
+def record_tenant_status(run: Run, adapter: NocoDBAdapter) -> None:
+    failure = getattr(adapter, "tenant_failure", "")
+    if failure:
+        run.record("isolation", "tenant_setup", "disposable tenant setup",
+                   "", "FAIL", failure)
 
 
 def _residue(run: Run, adapter: NocoDBAdapter) -> None:
@@ -134,24 +141,32 @@ def main(argv: list[str] | None = None) -> int:
     warnings: list[str] = []
     clients = {"primary": primary}
     run = Run(clients, adapter, domains=domains)
+    run.tenant_opted_out = bool(args.no_tenant)
 
     if not args.l0:
         adapter = NocoDBAdapter(token)
         run.adapter = adapter
         warnings = adapter.preflight(run.run_id, full=bool(args.all))
-        run.allowed_values.update(adapter.allowed_mutation_ids)
-        for entry in (adapter.snapshot_before.get("resources") or {}).values():
+        run.tenant_opted_out = bool(getattr(adapter, "tenant_opted_out", False))
+        for kind, container, value in adapter.allowed_mutation_ids:
+            run.allow_ref(kind, container, value)
+        snapshot_before = adapter.snapshot_before or {}
+        run.observe_shapes(snapshot_before.get("id_shapes", {}))
+        for resource, entry in (snapshot_before.get("resources") or {}).items():
             for key in entry.get("ids", set()):
-                for part in str(key).split(":"):
-                    if part and part != "root" and part not in run.allowed_values:
-                        run.forbidden_ids.add(part)
+                ref = parse_snapshot_ref(resource, key)
+                if ref is not None:
+                    run.forbid_ref(*ref)
+        if adapter.workspace_id:
+            run.allow_ref("workspace", "", adapter.workspace_id)
+        record_tenant_status(run, adapter)
         run.warnings.extend(warnings)
         if adapter.tenant:
             clients["tenant"] = AuditClient(url=args.url, token=adapter.tenant_token())
             user_id = adapter.tenant.get("user_id", "")
             if user_id:
-                run.own(user_id)
-                run.allowed_values.add(user_id)
+                run.own_ref("user", "", user_id)
+                run.allow_ref("user", "", user_id)
             run.tenant = {
                 "created": bool(adapter.tenant.get("created")),
                 "user_id_prefix": user_id[:8],

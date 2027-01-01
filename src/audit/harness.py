@@ -20,15 +20,77 @@ MUTATING_PREFIXES = (
     "replace_", "duplicate_", "reorder_", "export_", "hide_", "show_",
     "unshare_", "upsert_",
 )
-TARGET_KEYS = {
-    "id", "ids", "workspaceId", "projectId", "tableId", "fieldId", "field_id",
-    "viewId", "view_id", "recordId", "relatedRecordIds", "linkFieldId",
-    "docId", "commentId", "hookId", "columnId", "fk_column_id", "parentId",
-    "parent_id", "parent_comment_id", "display_field_id",
+
+TARGET_KEY_KINDS = {
+    "projectId": "project",
+    "baseId": "project",
+    "workspaceId": "workspace",
+    "tableId": "table",
+    "table_id": "table",
+    "related_table_id": "table",
+    "relatedTableId": "table",
+    "fieldId": "field",
+    "field_id": "field",
+    "linkFieldId": "field",
+    "fk_column_id": "field",
+    "display_field_id": "field",
+    "viewId": "view",
+    "view_id": "view",
+    "recordId": "record",
+    "record_id": "record",
+    "relatedRecordIds": "record",
+    "docId": "document",
+    "hookId": "hook",
+    "commentId": "comment",
+    "parent_comment_id": "comment",
+    "parentId": "document",
+    "parent_id": "filter",
+    "columnId": "column",
 }
+GENERIC_TARGET_KEYS = {"id", "ids"}
 RECORD_FIELD_PAYLOAD_KEYS = {"fields_json", "records_json"}
-ID_LIKE_RE = re.compile(r"^(?:rec|tbl|fld|vw|doc|nc|p|m|c)_[A-Za-z0-9-]{2,}$")
-IMPLICIT_SCOPE_TOOLS: set[str] = set()
+RECORD_PAYLOAD_TOOLS = {"create_record", "update_record", "upsert_records"}
+NON_ID_VALUE_KEYS = {
+    "value", "operator", "sub_operator", "group_operator", "timezone",
+    "title", "description", "comment", "search", "where", "whereTz", "sort",
+    "name", "password", "custom_url_path", "roles", "iconColor", "icon",
+    "type", "filename", "contentType", "fileBase64", "text", "direction",
+    "order_by", "exportAs", "operation", "event", "fieldsToMergeOn",
+}
+UNRESOLVED_CONTAINER = "\x00unresolved"
+
+SNAPSHOT_RESOURCE_KINDS = {
+    "workspaces": "workspace",
+    "bases": "project",
+    "tables": "table",
+    "fields": "field",
+    "records": "record",
+    "views": "view",
+    "columns": "column",
+    "filters": "filter",
+    "sorts": "sort",
+    "hooks": "hook",
+    "comments": "comment",
+    "documents": "document",
+    "shared_views": "shared_view",
+    "shared_projects": "shared_project",
+}
+SNAPSHOT_KEY_ARITY = {
+    "workspaces": 1,
+    "bases": 1,
+    "tables": 2,
+    "fields": 3,
+    "records": 3,
+    "views": 3,
+    "columns": 4,
+    "filters": 4,
+    "sorts": 4,
+    "hooks": 3,
+    "comments": 4,
+    "documents": 2,
+    "shared_views": 3,
+    "shared_projects": 2,
+}
 
 
 def mutating_tool_names(tools: list[dict[str, Any]]) -> set[str]:
@@ -40,6 +102,40 @@ def mutating_tool_names(tools: list[dict[str, Any]]) -> set[str]:
         if name and annotations.get("readOnlyHint") is False:
             names.add(name)
     return names
+
+
+def id_shape_tag(value: Any) -> str:
+    """Classify an observed backend identifier so guard detection is derived
+    from live/backend ID shapes instead of a hardcoded prefix regex."""
+    text = str(value).strip()
+    if not text:
+        return ""
+    if text.isdigit():
+        return "digits"
+    if text.isalnum():
+        if text.islower():
+            return f"lower_alnum:{len(text)}"
+        if text.isupper():
+            return f"upper_alnum:{len(text)}"
+        return f"alnum:{len(text)}"
+    if re.fullmatch(r"[0-9a-fA-F-]{32,}", text):
+        return f"uuid:{len(text)}"
+    return ""
+
+
+def parse_snapshot_ref(resource: str, key: Any) -> tuple[str, str, str] | None:
+    """Parse a composite snapshot key into (kind, container, id)."""
+    kind = SNAPSHOT_RESOURCE_KINDS.get(resource)
+    arity = SNAPSHOT_KEY_ARITY.get(resource)
+    if not kind or not arity:
+        return None
+    parts = str(key).split(":")
+    if len(parts) != arity or any(part == "" for part in parts):
+        return None
+    if arity == 1:
+        return (kind, "", parts[0])
+    container = ":".join(parts[:-1])
+    return (kind, container, parts[-1])
 
 
 def _parse_json_payload(value: Any) -> Any:
@@ -96,9 +192,20 @@ class Run:
         self.tools_called: set[str] = set()
         self.declared_tools: set[str] = set()
         self.skipped_tools: dict[str, str] = {}
-        self.owned_ids: set[str] = set()
-        self.allowed_values: set[str] = set()
-        self.forbidden_ids: set[str] = set()
+        self.owned_refs: set[tuple[str, str, str]] = set()
+        self.allowed_refs: set[tuple[str, str, str]] = set()
+        self.forbidden_refs: set[tuple[str, str, str]] = set()
+        self.id_shapes: dict[str, set[str]] = {}
+        self.table_base: dict[str, str] = {}
+        self.view_parent: dict[str, tuple[str, str]] = {}
+        self.field_parent: dict[str, tuple[str, str]] = {}
+        self.hook_parent: dict[str, tuple[str, str]] = {}
+        self.comment_parent: dict[str, str] = {}
+        self.doc_parent: dict[str, str] = {}
+        self.column_parent: dict[str, tuple[str, str, str]] = {}
+        self.link_fields: dict[str, str] = {}
+        self.table_links: dict[str, dict[str, str]] = {}
+        self.tenant_opted_out: bool = False
         self.warnings: list[str] = []
         self.tenant: dict[str, Any] = {}
         self.workspace_id: str = ""
@@ -115,7 +222,48 @@ class Run:
                 self._mutating_tools = set()
         return tool in self._mutating_tools or tool.startswith(MUTATING_PREFIXES)
 
-    def own(self, *values: Any) -> str:
+    def observe_shape(self, kind: str, value: Any) -> None:
+        if kind == "filter" and str(value) == "root":
+            return
+        tag = id_shape_tag(value)
+        if tag:
+            self.id_shapes.setdefault(kind, set()).add(tag)
+
+    def observe_shapes(self, resource_shapes: dict[str, Any]) -> None:
+        for resource, shapes in (resource_shapes or {}).items():
+            kind = SNAPSHOT_RESOURCE_KINDS.get(resource)
+            if not kind:
+                continue
+            for shape in shapes or []:
+                if shape:
+                    self.id_shapes.setdefault(kind, set()).add(str(shape))
+
+    def _register_parent(self, kind: str, container: str, rid: str) -> None:
+        if not container or not rid:
+            return
+        if kind == "table":
+            self.table_base[rid] = container
+        elif kind in ("view", "field", "hook"):
+            parts = container.split(":")
+            if len(parts) == 2:
+                pair = (parts[0], parts[1])
+                if kind == "view":
+                    self.view_parent[rid] = pair
+                elif kind == "field":
+                    self.field_parent[rid] = pair
+                else:
+                    self.hook_parent[rid] = pair
+        elif kind == "comment":
+            self.comment_parent[rid] = container
+        elif kind == "document":
+            self.doc_parent[rid] = container
+        elif kind == "column":
+            parts = container.split(":")
+            if len(parts) == 3:
+                self.column_parent[rid] = (parts[0], parts[1], parts[2])
+
+    def _add_ref(self, target: set[tuple[str, str, str]], kind: str,
+                 container: str, values: tuple[Any, ...]) -> str:
         first = ""
         for value in values:
             text = str(value).strip()
@@ -123,8 +271,58 @@ class Run:
                 continue
             if first == "":
                 first = text
-            self.owned_ids.add(text)
+            target.add((kind, container, text))
+            self.observe_shape(kind, text)
+            self._register_parent(kind, container, text)
         return first
+
+    def own_ref(self, kind: str, container: str, *values: Any) -> str:
+        return self._add_ref(self.owned_refs, kind, container, values)
+
+    def allow_ref(self, kind: str, container: str, *values: Any) -> None:
+        self._add_ref(self.allowed_refs, kind, container, values)
+
+    def forbid_ref(self, kind: str, container: str, *values: Any) -> None:
+        self._add_ref(self.forbidden_refs, kind, container, values)
+
+    def register_link_field(self, base_id: str, table_id: str, title: str,
+                            related_table_id: str, field_id: str = "") -> None:
+        table_container = f"{base_id}:{table_id}"
+        related_container = f"{base_id}:{related_table_id}"
+        if title:
+            self.table_links.setdefault(table_container, {})[
+                str(title)
+            ] = related_container
+        if field_id:
+            self.link_fields[str(field_id)] = related_container
+
+    def is_id_like(self, kind: str, value: Any) -> bool:
+        text = str(value).strip()
+        if not text:
+            return False
+        tag = id_shape_tag(text)
+        if tag and tag in self.id_shapes.get(kind, set()):
+            return True
+        return any(
+            ref[0] == kind and ref[2] == text
+            for ref in (self.owned_refs | self.allowed_refs | self.forbidden_refs)
+        )
+
+    def id_like_kinds(self, value: Any) -> set[str]:
+        text = str(value).strip()
+        if not text:
+            return set()
+        tag = id_shape_tag(text)
+        kinds = {
+            kind for kind, shapes in self.id_shapes.items()
+            if tag and tag in shapes
+        }
+        for kind, _container, rid in (
+            self.owned_refs | self.allowed_refs | self.forbidden_refs
+        ):
+            if rid == text:
+                kinds.add(kind)
+        return kinds
 
     def record(self, domain: str, scenario_name: str, label: str,
                tool: str, status: str, detail: str = "", elapsed: float = 0.0,
@@ -196,13 +394,17 @@ class Scenario:
         value = f"{self.prefix}-{suffix}" if suffix else self.prefix
         return value[:200]
 
-    def own(self, *values: Any) -> str:
-        return self.run.own(*values)
+    def own_ref(self, kind: str, container: str, *values: Any) -> str:
+        return self.run.own_ref(kind, container, *values)
 
-    def allow(self, *values: Any) -> None:
-        for value in values:
-            if value is not None and str(value).strip():
-                self.run.allowed_values.add(str(value))
+    def allow_ref(self, kind: str, container: str, *values: Any) -> None:
+        self.run.allow_ref(kind, container, *values)
+
+    def register_link_field(self, base_id: str, table_id: str, title: str,
+                            related_table_id: str, field_id: str = "") -> None:
+        self.run.register_link_field(
+            base_id, table_id, title, related_table_id, field_id
+        )
 
     def cleanup(self, tool: str, args: dict[str, Any]) -> None:
         self.cleanups.append((tool, args))
@@ -241,89 +443,289 @@ class Scenario:
     @staticmethod
     def _is_target_key(key: str) -> bool:
         return (
-            key in TARGET_KEYS
+            key in TARGET_KEY_KINDS
+            or key in GENERIC_TARGET_KEYS
             or key.endswith("Id")
             or key.endswith("_id")
             or key.endswith("Ids")
             or key.endswith("_ids")
         )
 
-    def _collect_value_targets(self, value: Any, targets: list[str]) -> None:
+    def _target_kind(self, key: str, tool: str) -> str | None:
+        kind = TARGET_KEY_KINDS.get(key)
+        if kind:
+            return kind
+        if key in GENERIC_TARGET_KEYS or self._is_target_key(key):
+            lowered = tool.lower()
+            if "filter" in lowered:
+                return "filter"
+            if "sort" in lowered:
+                return "sort"
+            if "comment" in lowered:
+                return "comment"
+            if "hook" in lowered:
+                return "hook"
+            if "document" in lowered:
+                return "document"
+            if "job" in lowered:
+                return "job"
+            return "unknown"
+        return None
+
+    def _context(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        explicit_project = str(
+            args.get("projectId") or args.get("baseId") or ""
+        ).strip()
+        explicit_table = str(
+            args.get("tableId") or args.get("table_id") or ""
+        ).strip()
+        view = str(args.get("viewId") or args.get("view_id") or "").strip()
+        record = str(args.get("recordId") or "").strip()
+        if explicit_table and not explicit_project:
+            explicit_project = self.run.table_base.get(explicit_table, "")
+        view_base, view_table = self.run.view_parent.get(view, ("", ""))
+        project = explicit_project or view_base
+        table = explicit_table or view_table
+        link_field = str(args.get("linkFieldId") or "").strip()
+        link_related = self.run.link_fields.get(link_field, "") if link_field else ""
+        return {
+            "tool": tool,
+            "project": project,
+            "explicit_project": explicit_project,
+            "table": table,
+            "explicit_table": explicit_table,
+            "view": view,
+            "view_base": view_base,
+            "view_table": view_table,
+            "record": record,
+            "link_related": link_related,
+        }
+
+    def _resolve_container(self, kind: str, rid: str, ctx: dict[str, Any],
+                           override: str | None = None) -> str | None:
+        if override == UNRESOLVED_CONTAINER:
+            return None
+        if override is not None:
+            return override
+        project = ctx["project"]
+        table = ctx["table"]
+        view = ctx["view"]
+        record = ctx["record"]
+        if kind in ("project", "workspace", "user"):
+            return ""
+        if kind == "table":
+            base = project or self.run.table_base.get(rid, "")
+            return base if base else None
+        if kind == "field":
+            base, tbl = project, table
+            if not (base and tbl):
+                parent = self.run.field_parent.get(rid)
+                if parent:
+                    base, tbl = parent
+            if not (base and tbl) and ctx["view_table"]:
+                base, tbl = ctx["view_base"], ctx["view_table"]
+            return f"{base}:{tbl}" if base and tbl else None
+        if kind == "record":
+            base, tbl = project, table
+            if not (base and tbl) and ctx["link_related"]:
+                return ctx["link_related"]
+            return f"{base}:{tbl}" if base and tbl else None
+        if kind == "view":
+            parent = self.run.view_parent.get(rid)
+            if parent:
+                return f"{parent[0]}:{parent[1]}"
+            base, tbl = project, table
+            if not (base and tbl) and ctx["view_table"]:
+                base, tbl = ctx["view_base"], ctx["view_table"]
+            return f"{base}:{tbl}" if base and tbl else None
+        if kind in ("filter", "sort"):
+            base, tbl = ctx["view_base"], ctx["view_table"]
+            if not (base and tbl):
+                base, tbl = project, table
+            return f"{base}:{tbl}:{view}" if base and tbl and view else None
+        if kind == "column":
+            parent = self.run.column_parent.get(rid)
+            if parent:
+                return ":".join(parent)
+            base, tbl = ctx["view_base"], ctx["view_table"]
+            if not (base and tbl):
+                base, tbl = project, table
+            return f"{base}:{tbl}:{view}" if base and tbl and view else None
+        if kind == "hook":
+            parent = self.run.hook_parent.get(rid)
+            if parent:
+                return f"{parent[0]}:{parent[1]}"
+            base = project or self.run.table_base.get(table, "")
+            return f"{base}:{table}" if base and table else None
+        if kind == "comment":
+            parent = self.run.comment_parent.get(rid)
+            if parent:
+                return parent
+            base = project or self.run.table_base.get(table, "")
+            return f"{base}:{table}:{record}" if base and table and record else None
+        if kind == "document":
+            parent = self.run.doc_parent.get(rid)
+            if parent:
+                return parent
+            return project or None
+        if kind == "shared_view":
+            parent = self.run.view_parent.get(rid)
+            if parent:
+                return f"{parent[0]}:{parent[1]}"
+            return None
+        if kind == "shared_project":
+            return project or None
+        if kind == "job":
+            return project or None
+        return None
+
+    def _collect_value_targets(self, value: Any, targets: list[tuple[str, str | None, str]],
+                               *, kind: str, override: str | None = None) -> None:
         if isinstance(value, str):
             if value:
-                targets.append(value)
+                targets.append((kind, override, value))
         elif isinstance(value, bool):
             return
         elif isinstance(value, (int, float)):
-            targets.append(str(value))
+            targets.append((kind, override, str(value)))
         elif isinstance(value, (list, tuple, set)):
             for item in value:
-                self._collect_value_targets(item, targets)
+                self._collect_value_targets(item, targets, kind=kind, override=override)
         elif isinstance(value, dict):
             for key, item in value.items():
                 if self._is_target_key(str(key)):
-                    self._collect_value_targets(item, targets)
+                    self._collect_value_targets(item, targets, kind=kind,
+                                                override=override)
 
-    def _is_foreign_like(self, value: str) -> bool:
-        return value in self.run.forbidden_ids or bool(ID_LIKE_RE.match(value))
+    def _collect_link_targets(self, value: Any,
+                              targets: list[tuple[str, str | None, str]],
+                              container: str) -> None:
+        if isinstance(value, str):
+            if value:
+                targets.append(("record", container, value))
+        elif isinstance(value, bool):
+            return
+        elif isinstance(value, (int, float)):
+            targets.append(("record", container, str(value)))
+        elif isinstance(value, (list, tuple, set)):
+            for item in value:
+                self._collect_link_targets(item, targets, container)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if self._is_target_key(str(key)):
+                    self._collect_value_targets(
+                        item, targets, kind="record", override=container
+                    )
 
-    def _collect_json_targets(self, value: Any, targets: list[str],
-                              *, record_payload: bool = False) -> None:
+    def _collect_json_targets(self, value: Any,
+                              targets: list[tuple[str, str | None, str]],
+                              *, ctx: dict[str, Any],
+                              record_payload: bool = False,
+                              record_container: str = "",
+                              table_links: dict[str, str] | None = None) -> None:
         parsed = _parse_json_payload(value)
         if parsed is not None:
-            self._collect_json_targets(parsed, targets,
-                                       record_payload=record_payload)
-            return
-        if isinstance(value, str):
-            if value and self._is_foreign_like(value):
-                targets.append(value)
+            self._collect_json_targets(
+                parsed, targets, ctx=ctx, record_payload=record_payload,
+                record_container=record_container, table_links=table_links,
+            )
             return
         if isinstance(value, bool):
             return
         if isinstance(value, (int, float)):
             return
+        if isinstance(value, str):
+            if not value:
+                return
+            for kind in sorted(self.run.id_like_kinds(value)):
+                targets.append((kind, None, value))
+            return
         if isinstance(value, (list, tuple, set)):
             for item in value:
-                self._collect_json_targets(item, targets,
-                                           record_payload=record_payload)
+                self._collect_json_targets(
+                    item, targets, ctx=ctx, record_payload=record_payload,
+                    record_container=record_container, table_links=table_links,
+                )
             return
         if isinstance(value, dict):
             for key, item in value.items():
                 key_text = str(key)
-                if self._is_target_key(key_text):
-                    self._collect_value_targets(item, targets)
+                if record_payload and table_links and key_text in table_links:
+                    self._collect_link_targets(item, targets,
+                                               table_links[key_text])
                     continue
-                if (record_payload and isinstance(item, list) and item
-                        and all(isinstance(element, str) for element in item)):
-                    targets.extend(element for element in item if element)
+                kind = self._target_kind(key_text, ctx["tool"])
+                if kind:
+                    override = None
+                    if key_text == "relatedRecordIds":
+                        override = ctx["link_related"] or UNRESOLVED_CONTAINER
+                    self._collect_value_targets(
+                        item, targets, kind=kind, override=override
+                    )
                     continue
-                self._collect_json_targets(item, targets,
-                                           record_payload=record_payload)
+                if not record_payload and key_text in NON_ID_VALUE_KEYS:
+                    continue
+                self._collect_json_targets(
+                    item, targets, ctx=ctx, record_payload=record_payload,
+                    record_container=record_container, table_links=table_links,
+                )
 
-    def _collect_targets(self, args: dict[str, Any]) -> list[str]:
-        targets: list[str] = []
+    def _collect_targets(self, tool: str, args: dict[str, Any],
+                         ctx: dict[str, Any]) -> list[tuple[str, str | None, str]]:
+        targets: list[tuple[str, str | None, str]] = []
+        record_container = (
+            f"{ctx['project']}:{ctx['table']}"
+            if ctx["project"] and ctx["table"] else ""
+        )
+        table_links = self.run.table_links.get(record_container, {})
         for key, value in args.items():
             key_text = str(key)
-            if self._is_target_key(key_text):
-                self._collect_value_targets(value, targets)
+            kind = self._target_kind(key_text, tool)
+            if kind:
+                override = None
+                if key_text == "relatedRecordIds":
+                    override = ctx["link_related"] or UNRESOLVED_CONTAINER
+                self._collect_value_targets(
+                    value, targets, kind=kind, override=override
+                )
             elif key_text.endswith("_json"):
+                is_record_payload = (
+                    key_text in RECORD_FIELD_PAYLOAD_KEYS
+                    and tool in RECORD_PAYLOAD_TOOLS
+                )
                 self._collect_json_targets(
-                    value, targets,
-                    record_payload=key_text in RECORD_FIELD_PAYLOAD_KEYS,
+                    value, targets, ctx=ctx,
+                    record_payload=is_record_payload,
+                    record_container=record_container if is_record_payload else "",
+                    table_links=table_links if is_record_payload else None,
                 )
         return targets
 
     def _guard(self, tool: str, args: dict[str, Any]) -> None:
         if not self.run.is_mutating_tool(tool):
             return
-        for target in self._collect_targets(args):
+        ctx = self._context(tool, args)
+        for kind, override, target in self._collect_targets(tool, args, ctx):
             if not target:
                 continue
-            if target in self.run.owned_ids or target in self.run.allowed_values:
+            if kind == "unknown":
+                raise AuditError(
+                    f"{tool}: refusing to mutate unrecognised target {target!r}; "
+                    f"its resource type is not mapped to an ownership container."
+                )
+            container = self._resolve_container(kind, target, ctx, override)
+            if container is None:
+                raise AuditError(
+                    f"{tool}: refusing to mutate {kind} {target!r}; its parent "
+                    f"container is unknown to this audit run."
+                )
+            ref = (kind, container, target)
+            if ref in self.run.owned_refs or ref in self.run.allowed_refs:
                 continue
             raise AuditError(
-                f"{tool}: refusing to mutate {target!r}; it was not created by "
-                f"this audit run and is not allowlisted."
+                f"{tool}: refusing to mutate {kind} {target!r} in "
+                f"{container!r}; it was not created by this audit run and is "
+                f"not allowlisted."
             )
 
     def _call_client(self, account: str) -> AuditClient:

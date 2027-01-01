@@ -124,7 +124,7 @@ def documents_lifecycle(sc: Scenario) -> None:
     require(bool(docs) and isinstance(docs[0], dict) and docs[0].get("id") is not None,
             f"duplicate_document returned no docs: {dup_data}")
     dup_id = str(docs[0]["id"])
-    sc.own(dup_id)
+    sc.own_ref("document", base_id, dup_id)
     sc.cleanup("delete_document_by_id", {"projectId": base_id, "docId": dup_id})
 
     reordered = as_dict(sc.call("reorder document order", "reorder_document", {

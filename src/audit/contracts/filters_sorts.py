@@ -43,8 +43,9 @@ def filters_and_sorts_lifecycle(sc: Scenario) -> None:
     status_id = ids.get("Status")
     score_id = ids.get("Score")
     require(bool(name_id and status_id and score_id), "missing fixture fields")
-    sc.own(view_id, *ids.values())
-    sc.allow("root")
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", *ids.values())
+    sc.allow_ref("filter", f"{base_id}:{table_id}:{view_id}", "root")
 
     sc.call("create filter", "create_filter", {
         "projectId": base_id,
@@ -60,7 +61,7 @@ def filters_and_sorts_lifecycle(sc: Scenario) -> None:
     require(bool(nodes), "created filter not present in list_all_filters")
     filter_id = next((str(n.get("id")) for n in nodes if n.get("field_id")),
                      str(nodes[0].get("id")))
-    sc.own(filter_id)
+    sc.own_ref("filter", f"{base_id}:{table_id}:{view_id}", filter_id)
 
     flag = aggregate_flag()
     filters_default_call = sc.call("list filters default", "list_all_filters", {
@@ -130,7 +131,7 @@ def filters_and_sorts_lifecycle(sc: Scenario) -> None:
         "direction": "asc",
     })
     sort_id = first_id(sort_call)
-    sc.own(sort_id)
+    sc.own_ref("sort", f"{base_id}:{table_id}:{view_id}", sort_id)
 
     list_default_sorts = sc.call("list sorts include own", "list_all_sorts", {
         "projectId": base_id, "viewId": view_id,
@@ -182,7 +183,8 @@ def snapshot_filter_coverage_probe(sc: Scenario) -> None:
     view_id = str((table.get("views") or [{}])[0].get("id") or "")
     name_id = ids.get("Name")
     require(bool(view_id and name_id), "snapshot probe fixture missing view/field")
-    sc.own(view_id, *ids.values())
+    sc.own_ref("view", f"{base_id}:{table_id}", view_id)
+    sc.own_ref("field", f"{base_id}:{table_id}", *ids.values())
 
     created = sc.call("snapshot probe create filter", "create_filter", {
         "projectId": base_id,
@@ -194,7 +196,7 @@ def snapshot_filter_coverage_probe(sc: Scenario) -> None:
     nodes = decode_filter_nodes(created)
     filter_id = next((str(n.get("id")) for n in nodes if n.get("field_id")), "")
     require(bool(filter_id), "snapshot probe create_filter returned no filter id")
-    sc.own(filter_id)
+    sc.own_ref("filter", f"{base_id}:{table_id}:{view_id}", filter_id)
 
     raw_tree = adapter._get(
         f"/api/v3/meta/bases/{base_id}/views/{view_id}/filters"

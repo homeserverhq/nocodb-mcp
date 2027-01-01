@@ -30,7 +30,7 @@ NocoDB backend API. It exposes **84 MCP tools** covering **11 resource domains**
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `NOCODB_BASE_URL` | Yes | Docker-internal URL of the NocoDB API (e.g. `http://nocodb-app:8080`) |
-| `NOCODB_PUBLIC_URL` | Yes | Public origin used for client-facing URLs; implemented on every server and defaults to `NOCODB_BASE_URL` when unset |
+| `NOCODB_PUBLIC_URL` | Yes | External client-facing URL of your NocoDB instance (e.g. `https://nocodb.example.com`). When set, certain tools apply this base URL to the response. Falls back to `NOCODB_BASE_URL` if unset. |
 | `MCP_SERVER_PORT` | Yes | Port number the MCP server listens on |
 | `ALLOW_ALL_AGGREGATE` | No | When `true`, aggregate listing tools honor the `include_all_fields` parameter. When `false` (default), the parameter is silently forced to `False` for aggregate list operations. |
 | `IS_STATEFUL` | No | When `true`, uses stateful Streamable HTTP with session tracking. When `false` (default), uses stateless mode. |
