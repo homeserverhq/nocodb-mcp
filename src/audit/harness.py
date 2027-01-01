@@ -295,6 +295,49 @@ class Run:
             ] = related_container
         if field_id:
             self.link_fields[str(field_id)] = related_container
+            self.table_links.setdefault(table_container, {})[
+                str(field_id)
+            ] = related_container
+
+    @staticmethod
+    def _link_field_related_table_id(field_obj: dict[str, Any]) -> str:
+        containers: list[dict[str, Any]] = [field_obj]
+        for key in ("options", "meta", "relation", "relation_options"):
+            value = field_obj.get(key)
+            if isinstance(value, dict):
+                containers.append(value)
+        for container in containers:
+            for key in (
+                "related_table_id", "relatedTableId", "related_model_id",
+                "relatedModelId", "fk_related_model_id", "fkRelatedModelId",
+                "related_table",
+            ):
+                value = container.get(key)
+                if isinstance(value, (str, int)) and not isinstance(value, bool):
+                    text = str(value).strip()
+                    if text:
+                        return text
+        return ""
+
+    def register_link_fields_from_table(self, base_id: str, table_id: str,
+                                        table: dict[str, Any]) -> int:
+        fields = table.get("fields") if isinstance(table, dict) else None
+        count = 0
+        for field_obj in fields or []:
+            if not isinstance(field_obj, dict):
+                continue
+            related_table_id = self._link_field_related_table_id(field_obj)
+            if not related_table_id:
+                continue
+            title = str(field_obj.get("title") or "").strip()
+            field_id = str(field_obj.get("id") or "").strip()
+            if not (title or field_id):
+                continue
+            self.register_link_field(
+                base_id, table_id, title, related_table_id, field_id
+            )
+            count += 1
+        return count
 
     def is_id_like(self, kind: str, value: Any) -> bool:
         text = str(value).strip()
@@ -405,6 +448,10 @@ class Scenario:
         self.run.register_link_field(
             base_id, table_id, title, related_table_id, field_id
         )
+
+    def register_link_fields_from_table(self, base_id: str, table_id: str,
+                                        table: dict[str, Any]) -> int:
+        return self.run.register_link_fields_from_table(base_id, table_id, table)
 
     def cleanup(self, tool: str, args: dict[str, Any]) -> None:
         self.cleanups.append((tool, args))
@@ -633,6 +680,9 @@ class Scenario:
         if isinstance(value, bool):
             return
         if isinstance(value, (int, float)):
+            text = str(value)
+            for kind in sorted(self.run.id_like_kinds(text)):
+                targets.append((kind, None, text))
             return
         if isinstance(value, str):
             if not value:
@@ -650,10 +700,15 @@ class Scenario:
         if isinstance(value, dict):
             for key, item in value.items():
                 key_text = str(key)
-                if record_payload and table_links and key_text in table_links:
-                    self._collect_link_targets(item, targets,
-                                               table_links[key_text])
-                    continue
+                if record_payload:
+                    link_container = ""
+                    if table_links and key_text in table_links:
+                        link_container = table_links[key_text]
+                    elif key_text in self.run.link_fields:
+                        link_container = self.run.link_fields[key_text]
+                    if link_container:
+                        self._collect_link_targets(item, targets, link_container)
+                        continue
                 kind = self._target_kind(key_text, ctx["tool"])
                 if kind:
                     override = None
@@ -734,12 +789,26 @@ class Scenario:
             raise AuditError(f"no client for account {account!r}")
         return client
 
+    def _register_metadata_links(self, tool: str, args: dict[str, Any],
+                                 call: ToolCall) -> None:
+        if tool not in ("get_table_by_id", "create_table"):
+            return
+        data = call.data if isinstance(call.data, dict) else {}
+        base_id = str(args.get("projectId") or args.get("baseId") or "").strip()
+        table_id = str(
+            args.get("tableId") or args.get("table_id") or data.get("id") or ""
+        ).strip()
+        if base_id and table_id:
+            self.register_link_fields_from_table(base_id, table_id, data)
+
     def call(self, label: str, tool: str, args: dict[str, Any] | None = None,
              required: bool = True, account: str = "primary") -> ToolCall:
         args = args or {}
         self._guard(tool, args)
         call = self._call_client(account).call(tool, args)
         self.run.tools_called.add(tool)
+        if not call.is_error:
+            self._register_metadata_links(tool, args, call)
         if call.is_error:
             if required:
                 self._record(label, tool, "FAIL", call.error, call.elapsed, args)

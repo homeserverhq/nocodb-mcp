@@ -439,6 +439,18 @@ class NocoDBAdapter:
             self.tenant = {"user_id": user_id, "created": False}
             return
         if admin_email and admin_password:
+            admin_login = self._jwt(
+                "POST", "/api/v1/auth/user/signin",
+                json={"email": admin_email, "password": admin_password},
+            )
+            if admin_login.status_code >= 400:
+                raise AuditError(
+                    "admin login failed before tenant signup: "
+                    f"{admin_login.status_code} {admin_login.text[:200]}"
+                )
+            admin_jwt = str((admin_login.json() or {}).get("token") or "")
+            if not admin_jwt:
+                raise AuditError("admin login returned no token before tenant signup")
             email = f"mcpaudit-{run_id}@example.test"
             password = secrets.token_urlsafe(18)
             signup = self._jwt(
@@ -450,13 +462,24 @@ class NocoDBAdapter:
             jwt = str((signup.json() or {}).get("token") or "")
             if not jwt:
                 raise AuditError("tenant signup returned no token")
-            me = self._jwt("GET", "/api/v1/auth/user/me", jwt)
-            if me.status_code >= 400:
-                raise AuditError(f"tenant identity lookup failed: {me.status_code}")
-            user_id = str((me.json() or {}).get("id") or "")
-            if not user_id:
-                raise AuditError("tenant identity lookup returned no id")
-            self.tenant_api_key = self._mint_api_token(jwt, f"MCPAudit-{run_id}-key")
+            user_id = ""
+            try:
+                me = self._jwt("GET", "/api/v1/auth/user/me", jwt)
+                if me.status_code >= 400:
+                    raise AuditError(f"tenant identity lookup failed: {me.status_code}")
+                user_id = str((me.json() or {}).get("id") or "")
+                if not user_id:
+                    raise AuditError("tenant identity lookup returned no id")
+                self.tenant_api_key = self._mint_api_token(jwt, f"MCPAudit-{run_id}-key")
+            except Exception as exc:
+                if user_id:
+                    try:
+                        self._delete_tenant_user(admin_jwt, user_id)
+                    except Exception as cleanup_exc:
+                        raise AuditError(
+                            f"{exc}; tenant cleanup failed: {cleanup_exc}"
+                        ) from exc
+                raise
             self.tenant = {"user_id": user_id, "created": True}
             return
         raise AuditError(
@@ -466,6 +489,13 @@ class NocoDBAdapter:
 
     def tenant_token(self) -> str:
         return self.tenant_api_key
+
+    def _delete_tenant_user(self, admin_jwt: str, user_id: str) -> None:
+        response = self._jwt("DELETE", f"/api/v1/users/{user_id}", admin_jwt)
+        if response.status_code >= 400:
+            raise AuditError(
+                f"tenant delete failed: {response.status_code} {response.text[:200]}"
+            )
 
     def teardown_tenant(self) -> list[str]:
         errors: list[str] = []
@@ -484,11 +514,7 @@ class NocoDBAdapter:
                 if login.status_code >= 400:
                     raise AuditError(f"admin login failed: {login.status_code}")
                 jwt = str((login.json() or {}).get("token") or "")
-                response = self._jwt("DELETE", f"/api/v1/users/{user_id}", jwt)
-                if response.status_code >= 400:
-                    raise AuditError(
-                        f"tenant delete failed: {response.status_code} {response.text[:200]}"
-                    )
+                self._delete_tenant_user(jwt, user_id)
                 listing = self._jwt("GET", "/api/v1/users", jwt)
                 users = (listing.json() or {}).get("list", []) if listing.status_code < 400 else []
                 if any(str(u.get("id")) == user_id for u in users if isinstance(u, dict)):

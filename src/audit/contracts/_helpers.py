@@ -31,7 +31,7 @@ BASE_FIELDS = [
             ]
         },
     },
-    {"title": "Score", "type": "Number", "description": "Numeric score"},
+    {"title": "Score", "type": "SingleLineText", "description": "Score label"},
     {"title": "DueDate", "type": "DateTime", "description": "Due date"},
     {"title": "Notes", "type": "LongText", "description": "Long notes"},
 ]

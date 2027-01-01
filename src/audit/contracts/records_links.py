@@ -83,7 +83,7 @@ def records_links_attachments(sc: Scenario) -> None:
     related_id = create_record(sc, base_id, related_table, related_fields_value,
                                "related-record")
     record_id = create_record(sc, base_id, main_table, {
-        "Name": "Alpha", "Status": "Open", "Score": 5,
+        "Name": "Alpha", "Status": "Open", "Score": "initial",
         "DueDate": "2026-06-22T15:00:00-04:00", "Notes": "First record",
         "path": "/local/file.txt", "url": "/local/url.txt",
     }, "main-record")
@@ -150,7 +150,7 @@ def records_links_attachments(sc: Scenario) -> None:
         "projectId": base_id,
         "tableId": main_table,
         "recordId": record_id,
-        "fields_json": json.dumps({"Status": "Closed", "Score": 8}),
+        "fields_json": json.dumps({"Status": "Closed", "Score": "updated"}),
         "expected_json": json.dumps({"Name": "Alpha"}),
     })
     updated = as_dict(sc.call("get record after update", "get_record_by_id", {
@@ -158,7 +158,7 @@ def records_links_attachments(sc: Scenario) -> None:
         "include_all_fields": True,
     }))
     fields = updated.get("fields") or {}
-    require(fields.get("Status") == "Closed" and fields.get("Score") == 8,
+    require(fields.get("Status") == "Closed" and fields.get("Score") == "updated",
             f"record update not persisted: {fields}")
     filtered_closed = sc.call("list records where closed", "list_all_records", {
         "projectId": base_id, "tableId": main_table, "where": "(Status,eq,Open)",
@@ -173,8 +173,8 @@ def records_links_attachments(sc: Scenario) -> None:
         "tableId": main_table,
         "fieldsToMergeOn": ["Name"],
         "records_json": [
-            json.dumps({"Name": "Alpha", "Score": 9}),
-            json.dumps({"Name": "Beta", "Status": "Open", "Score": 2}),
+            json.dumps({"Name": "Alpha", "Score": "upsert-updated"}),
+            json.dumps({"Name": "Beta", "Status": "Open", "Score": "beta"}),
         ],
     })
     require(len(find_items(upsert)) == 2,
@@ -186,7 +186,7 @@ def records_links_attachments(sc: Scenario) -> None:
     beta_id = str(beta.get("id") or "")
     alpha = _record_by_name(all_records, "Alpha")
     require(bool(beta_id), "upsert did not create Beta record")
-    require((alpha.get("fields") or {}).get("Score") == 9,
+    require((alpha.get("fields") or {}).get("Score") == "upsert-updated",
             f"upsert did not update Alpha Score: {alpha.get('fields')}")
     if beta_id:
         sc.own_ref("record", f"{base_id}:{main_table}", beta_id)
@@ -298,6 +298,7 @@ def attachments_repr(atts) -> str:
 
 @scenario("records", "owned_target_guard_scoping_probe", tools=[
     "create_record", "update_record", "upsert_records", "get_table_by_id",
+    "list_all_linked_records",
 ])
 def owned_target_guard_scoping_probe(sc: Scenario) -> None:
     base_id = create_base(sc, "guard-base")
@@ -314,6 +315,29 @@ def owned_target_guard_scoping_probe(sc: Scenario) -> None:
     require(bool(target_view and target_ids), "guard probe fixture missing view/fields")
     sc.own_ref("view", f"{base_id}:{target_table}", target_view)
     sc.own_ref("field", f"{base_id}:{target_table}", *target_ids.values())
+    target_container = f"{base_id}:{target_table}"
+    related_container = f"{base_id}:{foreign_table}"
+    sc.run.table_links.pop(target_container, None)
+    sc.run.link_fields.pop(link_field, None)
+    registered_links = sc.register_link_fields_from_table(
+        base_id, target_table, table_meta
+    )
+    links_map = sc.run.table_links.get(target_container, {})
+    metadata_links_ok = (
+        registered_links >= 1
+        and links_map.get("Linked") == related_container
+        and links_map.get(link_field) == related_container
+        and sc.run.link_fields.get(link_field) == related_container
+    )
+    sc._record(
+        "link field schema populated from live table metadata", "",
+        "PASS" if metadata_links_ok else "FAIL",
+        f"registered={registered_links} title={links_map.get('Linked')} "
+        f"field_id={links_map.get(link_field)} "
+        f"link_fields={sc.run.link_fields.get(link_field)}",
+    )
+    require(metadata_links_ok,
+            "live table metadata did not populate title and field-ID link mappings")
 
     owned_target_id = create_record(
         sc, base_id, target_table, {"Name": "Guarded Owner"}, "guard-owner"
@@ -339,6 +363,8 @@ def owned_target_guard_scoping_probe(sc: Scenario) -> None:
     collision_ok = (
         foreign_id == owned_target_id
         and foreign_id.isdigit()
+        and foreign_third_id.isdigit()
+        and owned_related_id.isdigit()
         and sc.run.is_id_like("record", owned_target_id)
         and sc.run.is_id_like("record", owned_related_id)
     )
@@ -434,6 +460,84 @@ def owned_target_guard_scoping_probe(sc: Scenario) -> None:
     require(refusal_ok,
             f"owned-target guard allowed foreign colliding record id: {refusal_failures}")
 
+    foreign_id_int = int(foreign_id)
+    foreign_third_int = int(foreign_third_id)
+    field_id_refusal_cases = [
+        ("update_record field-id list str", "update_record", {
+            "projectId": base_id, "tableId": target_table,
+            "recordId": owned_target_id,
+            "fields_json": json.dumps({link_field: [foreign_id]}),
+        }),
+        ("update_record field-id list int", "update_record", {
+            "projectId": base_id, "tableId": target_table,
+            "recordId": owned_target_id,
+            "fields_json": json.dumps({link_field: [foreign_id_int]}),
+        }),
+        ("update_record field-id object", "update_record", {
+            "projectId": base_id, "tableId": target_table,
+            "recordId": owned_target_id,
+            "fields_json": json.dumps({link_field: [{"id": foreign_id}]}),
+        }),
+        ("update_record field-id scalar", "update_record", {
+            "projectId": base_id, "tableId": target_table,
+            "recordId": owned_target_id,
+            "fields_json": json.dumps({link_field: foreign_id}),
+        }),
+        ("update_record field-id int scalar", "update_record", {
+            "projectId": base_id, "tableId": target_table,
+            "recordId": owned_target_id,
+            "fields_json": json.dumps({link_field: foreign_id_int}),
+        }),
+        ("create_record field-id list", "create_record", {
+            "projectId": base_id, "tableId": target_table,
+            "fields_json": json.dumps({"Name": "New", link_field: [foreign_id]}),
+        }),
+        ("create_record field-id int list", "create_record", {
+            "projectId": base_id, "tableId": target_table,
+            "fields_json": json.dumps({"Name": "New", link_field: [foreign_id_int]}),
+        }),
+        ("upsert_records field-id list", "upsert_records", {
+            "projectId": base_id, "tableId": target_table,
+            "fieldsToMergeOn": ["Name"],
+            "records_json": [
+                json.dumps({"Name": "Owner", link_field: [foreign_id]}),
+            ],
+        }),
+        ("update_record numeric scalar non-target key", "update_record", {
+            "projectId": base_id, "tableId": target_table,
+            "recordId": owned_target_id,
+            "fields_json": json.dumps({"Notes": foreign_third_int}),
+        }),
+    ]
+    field_id_refusal_failures: list[str] = []
+    primary.call = counting_call
+    try:
+        for label, tool, args in field_id_refusal_cases:
+            before = counter["calls"]
+            try:
+                sc._guard(tool, args)
+            except AuditError:
+                if counter["calls"] != before:
+                    field_id_refusal_failures.append(f"{label}: underlying call made")
+            else:
+                field_id_refusal_failures.append(f"{label}: was not refused")
+                if counter["calls"] != before:
+                    field_id_refusal_failures.append(f"{label}: underlying call made")
+    finally:
+        primary.call = original_call
+    field_id_refusal_ok = not field_id_refusal_failures
+    sc._record(
+        "guard refuses field-ID-keyed link payloads with zero calls", "",
+        "PASS" if field_id_refusal_ok else "FAIL",
+        f"cases={len(field_id_refusal_cases)} "
+        f"failures={field_id_refusal_failures}",
+    )
+    require(
+        field_id_refusal_ok,
+        "owned-target guard allowed field-ID-keyed foreign colliding record id: "
+        f"{field_id_refusal_failures}",
+    )
+
     allowed_cases = [
         ("update_record owned related list", "update_record", {
             "projectId": base_id, "tableId": target_table,
@@ -448,6 +552,24 @@ def owned_target_guard_scoping_probe(sc: Scenario) -> None:
             "projectId": base_id, "tableId": target_table,
             "fieldsToMergeOn": ["Name"],
             "records_json": [json.dumps({"Name": "X", "Linked": [owned_related_id]})],
+        }),
+        ("update_record field-id owned related list", "update_record", {
+            "projectId": base_id, "tableId": target_table,
+            "recordId": owned_target_id,
+            "fields_json": json.dumps({link_field: [owned_related_id]}),
+        }),
+        ("create_record field-id owned related int list", "create_record", {
+            "projectId": base_id, "tableId": target_table,
+            "fields_json": json.dumps({
+                "Name": "Y", link_field: [int(owned_related_id)],
+            }),
+        }),
+        ("upsert_records field-id owned related list", "upsert_records", {
+            "projectId": base_id, "tableId": target_table,
+            "fieldsToMergeOn": ["Name"],
+            "records_json": [
+                json.dumps({"Name": "X", link_field: [owned_related_id]}),
+            ],
         }),
         ("update_record owned scalar fields", "update_record", {
             "projectId": base_id, "tableId": target_table,
@@ -468,3 +590,34 @@ def owned_target_guard_scoping_probe(sc: Scenario) -> None:
         f"cases={len(allowed_cases)} failures={allow_failures}",
     )
     require(allow_ok, f"owned-target guard rejected owned targets: {allow_failures}")
+
+    sc.call("guard execute field-ID-keyed owned link", "update_record", {
+        "projectId": base_id, "tableId": target_table,
+        "recordId": owned_target_id,
+        "fields_json": json.dumps({link_field: [owned_related_id]}),
+    })
+    linked_call = sc.call("guard list linked after field-ID link",
+                          "list_all_linked_records", {
+                              "projectId": base_id,
+                              "tableId": target_table,
+                              "linkFieldId": link_field,
+                              "recordId": owned_target_id,
+                          })
+    linked_ids = {
+        str(item.get("id")) for item in find_items(linked_call)
+        if isinstance(item, dict)
+    }
+    foreign_not_linked = (
+        owned_related_id in linked_ids and foreign_id not in linked_ids
+    )
+    sc._record(
+        "guard allowed field-ID-keyed link does not link foreign record", "",
+        "PASS" if foreign_not_linked else "FAIL",
+        f"owned_related={owned_related_id} foreign={foreign_id} "
+        f"linked={sorted(linked_ids)}",
+    )
+    require(
+        foreign_not_linked,
+        "field-ID-keyed allowed link attached the foreign record: "
+        f"{sorted(linked_ids)}",
+    )

@@ -199,7 +199,40 @@ def check_guard() -> None:
         }),
         ("update_record", {
             "projectId": base, "tableId": table_a, "recordId": "1",
+            "fields_json": json.dumps({field_a: ["1"]}),
+        }),
+        ("update_record", {
+            "projectId": base, "tableId": table_a, "recordId": "1",
+            "fields_json": json.dumps({field_a: [1]}),
+        }),
+        ("update_record", {
+            "projectId": base, "tableId": table_a, "recordId": "1",
+            "fields_json": json.dumps({field_a: [{"id": "1"}]}),
+        }),
+        ("update_record", {
+            "projectId": base, "tableId": table_a, "recordId": "1",
+            "fields_json": json.dumps({field_a: "1"}),
+        }),
+        ("update_record", {
+            "projectId": base, "tableId": table_a, "recordId": "1",
+            "fields_json": json.dumps({field_a: 1}),
+        }),
+        ("create_record", {
+            "projectId": base, "tableId": table_a,
+            "fields_json": json.dumps({"Name": "Y", field_a: ["1"]}),
+        }),
+        ("upsert_records", {
+            "projectId": base, "tableId": table_a,
+            "fieldsToMergeOn": ["Name"],
+            "records_json": [json.dumps({"Name": "X", field_a: ["1"]})],
+        }),
+        ("update_record", {
+            "projectId": base, "tableId": table_a, "recordId": "1",
             "fields_json": json.dumps({"Notes": "3"}),
+        }),
+        ("update_record", {
+            "projectId": base, "tableId": table_a, "recordId": "1",
+            "fields_json": json.dumps({"Notes": 3}),
         }),
         ("update_record", {
             "projectId": base, "tableId": table_b, "recordId": "1",
@@ -254,9 +287,135 @@ def check_guard() -> None:
         "fieldsToMergeOn": ["Name"],
         "records_json": [json.dumps({"Name": "X", "Linked": ["2"]})],
     })
+    scenario._guard("update_record", {
+        "projectId": base, "tableId": table_a, "recordId": "1",
+        "fields_json": json.dumps({field_a: ["2"]}),
+    })
+    scenario._guard("create_record", {
+        "projectId": base, "tableId": table_a,
+        "fields_json": json.dumps({"Name": "Y", field_a: [2]}),
+    })
+    scenario._guard("upsert_records", {
+        "projectId": base, "tableId": table_a,
+        "fieldsToMergeOn": ["Name"],
+        "records_json": [json.dumps({"Name": "X", field_a: ["2"]})],
+    })
     scenario._guard("delete_filter_by_id", {
         "projectId": base, "viewId": view_a, "id": "root",
     })
+
+
+def check_link_field_metadata() -> None:
+    stub = _StubClient([
+        {"name": "update_record", "annotations": {"readOnlyHint": False}},
+    ])
+    run = Run({"primary": stub}, None)
+    scenario = Scenario(run, ScenarioDef("t", "t", (), lambda sc: None))
+    base = "base00000000001"
+    table_a = "tabl00000000001"
+    table_b = "tabl00000000009"
+    link_id = "fld000000000009"
+    scenario.own_ref("record", f"{base}:{table_a}", "1")
+    run.forbid_ref("record", f"{base}:{table_b}", "1")
+    run.observe_shape("record", "1")
+    metadata = {
+        "fields": [
+            {"id": "fld000000000001", "title": "Name", "type": "SingleLineText"},
+            {
+                "id": link_id, "title": "MetaLinked",
+                "type": "LinkToAnotherRecord",
+                "options": {
+                    "relation_type": "mm", "related_table_id": table_b,
+                },
+            },
+        ],
+    }
+    count = scenario.register_link_fields_from_table(base, table_a, metadata)
+    assert count == 1, count
+    container = f"{base}:{table_a}"
+    related = f"{base}:{table_b}"
+    assert run.table_links[container]["MetaLinked"] == related
+    assert run.table_links[container][link_id] == related
+    assert run.link_fields[link_id] == related
+    for fields_value in ({"MetaLinked": ["1"]}, {link_id: ["1"]}, {link_id: [1]}):
+        before = stub.call_count
+        try:
+            scenario.call("refusal", "update_record", {
+                "projectId": base, "tableId": table_a, "recordId": "1",
+                "fields_json": json.dumps(fields_value),
+            })
+        except AuditError:
+            pass
+        else:
+            raise AssertionError(
+                f"metadata link field payload was not refused: {fields_value}"
+            )
+        assert stub.call_count == before, fields_value
+
+    meta_link_id = "fld000000000010"
+    meta_run = Run({"primary": stub}, None)
+    meta_scenario = Scenario(meta_run, ScenarioDef("t", "t", (), lambda sc: None))
+    meta_scenario.register_link_fields_from_table(base, table_a, {
+        "fields": [{
+            "id": meta_link_id, "title": "MetaRelation",
+            "type": "LinkToAnotherRecord",
+            "meta": {"bt": "mm", "fk_related_model_id": table_b},
+        }],
+    })
+    assert meta_run.link_fields[meta_link_id] == related
+    assert meta_run.table_links[container]["MetaRelation"] == related
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, payload: dict | None = None,
+                 text: str = ""):
+        self.status_code = status_code
+        self._payload = payload or {}
+        self.text = text or json.dumps(self._payload)
+
+    def json(self) -> dict:
+        return self._payload
+
+
+def check_tenant_admin_precheck() -> None:
+    adapter = _tenant_adapter()
+    calls: list[tuple[str, str]] = []
+
+    def fake_jwt(method: str, path: str, token: str = "", **kwargs):
+        calls.append((method, path))
+        if path.endswith("/auth/user/signin"):
+            return _FakeResponse(
+                400, {"message": "Invalid credentials"}, '{"message":"Invalid credentials"}'
+            )
+        raise AssertionError(f"unexpected tenant call after failed admin login: {method} {path}")
+
+    adapter._jwt = fake_jwt
+    adapter._setup_tenant = lambda run_id: NocoDBAdapter._setup_tenant(
+        adapter, run_id
+    )
+    env_names = (
+        "NOCODB_ADMIN_EMAIL", "NOCODB_ADMIN_PASSWORD",
+        "AUDIT_SECOND_USER", "AUDIT_SECOND_PASSWORD", "AUDIT_TENANT",
+    )
+    saved = {name: os.environ.get(name) for name in env_names}
+    try:
+        os.environ["NOCODB_ADMIN_EMAIL"] = "wrong@example.test"
+        os.environ["NOCODB_ADMIN_PASSWORD"] = "wrong-password"
+        os.environ["AUDIT_TENANT"] = "true"
+        os.environ.pop("AUDIT_SECOND_USER", None)
+        os.environ.pop("AUDIT_SECOND_PASSWORD", None)
+        adapter.preflight("selftest", full=False)
+        assert "admin login failed before tenant signup" in adapter.tenant_failure, (
+            adapter.tenant_failure)
+        assert adapter.tenant is None, adapter.tenant
+        assert calls == [("POST", "/api/v1/auth/user/signin")], calls
+        assert adapter.teardown_tenant() == []
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _resources(filter_ids: set[str]) -> dict:
@@ -381,8 +540,10 @@ def main() -> int:
     check_filter_walk()
     check_snapshot_ref_scoping()
     check_guard()
+    check_link_field_metadata()
     check_residue_reporting()
     check_tenant_fail_closed()
+    check_tenant_admin_precheck()
     print("audit selftest: OK")
     return 0
 

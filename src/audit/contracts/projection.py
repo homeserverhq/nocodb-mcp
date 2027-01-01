@@ -84,7 +84,7 @@ def single_get_projection_and_write_gate(sc: Scenario) -> None:
     ids = field_ids(table)
     view_id = default_view_id(table)
     record_id = create_record(sc, base_id, table_id, {
-        "Name": "Projection Record", "Status": "Open", "Score": 7,
+        "Name": "Projection Record", "Status": "Open", "Score": "high",
         "DueDate": "2026-06-22T15:00:00-04:00", "Notes": "Projection notes",
     }, "projection-record")
     doc_id = create_document(sc, base_id, "projection-doc")
@@ -431,7 +431,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
         "fields_json": json.dumps({
             "Name": "WriteGate Record",
             "Status": "Open",
-            "Score": 3,
+            "Score": "medium",
             "Notes": "Write-gate record notes",
         }),
     }))
@@ -453,7 +453,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
         "projectId": base_id,
         "tableId": table_id,
         "recordId": record_id,
-        "fields_json": json.dumps({"Score": 4}),
+        "fields_json": json.dumps({"Score": "low"}),
     }))
     _check_gate(sc, flag, "record", created_record, updated_record,
                 record_default, record_full)
@@ -462,7 +462,7 @@ def write_gate_all_create_update(sc: Scenario) -> None:
         "projectId": base_id,
         "tableId": table_id,
         "fieldsToMergeOn": ["Name"],
-        "records_json": [json.dumps({"Name": "WriteGate Record", "Score": 5})],
+        "records_json": [json.dumps({"Name": "WriteGate Record", "Score": "updated"})],
     }))
     require(bool(str(upsert_record.get("id") or "")),
             "upsert_records returned no record id")
