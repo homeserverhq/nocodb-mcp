@@ -106,7 +106,7 @@ async def list_all_workspaces(include_all_fields: bool = False, ctx: Context = N
     Args:
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_workspaces(get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_workspaces(get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_collection(data)
 
 
@@ -120,11 +120,15 @@ async def list_all_projects(workspaceId: str = "", limit: int = 0, offset: int =
 
     Args:
         workspaceId: Optional workspace ID. Omit to use the first available workspace.
-        limit: Maximum number of projects to return. Defaults to 0, meaning the API default.
-        offset: Number of projects to skip. Defaults to 0.
+        limit: Maximum number of projects to return. Defaults to 0, meaning the API default. Must be between 0 and 1000.
+        offset: Number of projects to skip. Defaults to 0. Must be >= 0.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_bases(workspaceId, get_user_token(), include_all_fields=include_all_fields, limit=limit, offset=offset)
+    if limit < 0 or limit > 1000:
+        raise ValueError("limit must be between 0 and 1000")
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
+    data = await get_client().list_all_bases(workspaceId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, limit=limit, offset=offset)
     return _toon_collection(data)
 
 
@@ -166,7 +170,7 @@ async def update_project(projectId: str, title: str = "", description: str = "",
     return await get_client().update_base(projectId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, iconColor=iconColor)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Project By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Project By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_project_by_id(projectId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a project by its ID.
 
@@ -188,7 +192,7 @@ async def list_all_tables(projectId: str, includeM2M: bool = False, include_all_
     Args:
         projectId: The unique ID of the project.
         includeM2M: Include many-to-many junction tables. Defaults to False.
-        include_all_fields: Default False (common fields only). Set True for full table metadata.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     data = await get_client().list_all_tables(projectId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, includeM2M=includeM2M)
     return _toon_collection(data)
@@ -201,7 +205,7 @@ async def get_table_by_id(projectId: str, tableId: str, include_all_fields: bool
     Args:
         projectId: The unique ID of the project.
         tableId: The unique ID of the table.
-        include_all_fields: Default False (common fields only). Set True for fields, views and full schema.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     return await get_client().get_table_by_id(projectId, tableId, get_user_token(), include_all_fields=include_all_fields)
 
@@ -237,7 +241,7 @@ async def update_table(projectId: str, tableId: str, title: str = "", descriptio
     return await get_client().update_table(projectId, tableId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, display_field_id=display_field_id, icon=icon)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Table By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Table By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_table_by_id(projectId: str, tableId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a table by ID.
 
@@ -279,7 +283,7 @@ async def get_field_by_id(projectId: str, fieldId: str, include_all_fields: bool
     Args:
         projectId: The unique ID of the project.
         fieldId: The unique ID of the field.
-        include_all_fields: Default False (common fields only). Set True for full field options.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     return await get_client().get_field_by_id(projectId, fieldId, get_user_token(), include_all_fields=include_all_fields)
 
@@ -300,7 +304,7 @@ async def update_field(projectId: str, fieldId: str, title: str = "", descriptio
     return await get_client().update_field(projectId, fieldId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, default_value=default_value, unique=unique, options_json=options_json)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Field By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Field By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_field_by_id(projectId: str, fieldId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a field by ID.
 
@@ -349,9 +353,9 @@ async def list_all_filters(projectId: str, viewId: str, include_all_fields: bool
     Args:
         projectId: The unique ID of the project.
         viewId: The unique ID of the view.
-        include_all_fields: Default False (common fields only). Set True for all filter metadata.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_filters(projectId, viewId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_filters(projectId, viewId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_filters(data)
 
 
@@ -434,7 +438,7 @@ async def update_filter(projectId: str, viewId: str, id: str, field_id: str = ""
     return await get_client().update_filter(projectId, viewId, payload, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
-@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Filter By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Filter By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_filter_by_id(projectId: str, viewId: str, id: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a filter or filter group by ID.
 
@@ -460,7 +464,7 @@ async def list_all_sorts(projectId: str, viewId: str, include_all_fields: bool =
         viewId: The unique ID of the view.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_sorts(projectId, viewId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_sorts(projectId, viewId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_collection(data)
 
 
@@ -494,7 +498,7 @@ async def update_sort(projectId: str, viewId: str, id: str, field_id: str = "", 
     return await get_client().update_sort(projectId, viewId, id, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, field_id=field_id, direction=direction, order_by=order_by, enabled=enabled)
 
 
-@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Sort By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Sort By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_sort_by_id(projectId: str, viewId: str, id: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a sort by ID.
 
@@ -515,6 +519,10 @@ async def delete_sort_by_id(projectId: str, viewId: str, id: str, ctx: Context =
 async def list_all_records(projectId: str, tableId: str, viewId: str = "", where: str = "", whereTz: str = "", sort: str = "", page: int = 1, pageSize: int = 50, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """List and filter records from a table.
 
+    Returns the backend record envelope keyed by ``records`` (with
+    ``nestedNext`` when more pages are available). Pagination bounds are
+    page >= 1 and 1 <= pageSize <= 1000.
+
     Args:
         projectId: The unique ID of the project.
         tableId: The unique ID of the table.
@@ -522,10 +530,14 @@ async def list_all_records(projectId: str, tableId: str, viewId: str = "", where
         where: NocoDB filter expression. Example: (Status,eq,Open)~and(Score,gte,5)
         whereTz: IANA timezone used for date filters, for example Asia/Kolkata.
         sort: JSON array string of sort objects. Example: [{"field":"Score","direction":"desc"}]
-        page: Page number starting at 1. Defaults to 1.
-        pageSize: Records per page. Defaults to 50.
+        page: Page number starting at 1. Defaults to 1. Must be >= 1.
+        pageSize: Records per page, between 1 and 1000. Defaults to 50.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
+    if page < 1:
+        raise ValueError("page must be >= 1")
+    if pageSize < 1 or pageSize > 1000:
+        raise ValueError("pageSize must be between 1 and 1000")
     query = {"viewId": viewId, "where": where, "whereTz": whereTz, "sort": sort, "page": page, "pageSize": pageSize}
     data = await get_client().list_all_records(projectId, tableId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, **query)
     return _toon_collection(data)
@@ -552,7 +564,7 @@ async def create_record(projectId: str, tableId: str, fields_json: str, view_id:
     Args:
         projectId: The unique ID of the project.
         tableId: The unique ID of the table.
-        fields_json: JSON object mapping field titles to values. Example: {"Name":"Example","Status":"Open","Score":5}
+        fields_json: JSON object mapping field titles to values. DateTime values must use ISO 8601 format (2026-06-22T15:00:00-04:00). Example: {"Name":"Example","Status":"Open","Score":5,"DueDate":"2026-06-22T15:00:00-04:00"}
         view_id: Optional view ID context for the create.
     """
     _parse_json_object(fields_json, "fields_json", allow_empty=False)
@@ -568,7 +580,7 @@ async def update_record(projectId: str, tableId: str, recordId: str, fields_json
         projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         recordId: The record primary key value.
-        fields_json: JSON object of field values to update. Example: {"Status":"Closed"}
+        fields_json: JSON object of field values to update. DateTime values must use ISO 8601 format (2026-06-22T15:00:00-04:00). Example: {"Status":"Closed","DueDate":"2026-06-22T15:00:00-04:00"}
         expected_json: Optional JSON object of conditions that must still hold. Example: {"Status":"Open"}
         view_id: Optional view ID context for the update.
     """
@@ -579,7 +591,7 @@ async def update_record(projectId: str, tableId: str, recordId: str, fields_json
     return data
 
 
-@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Record By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Record By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_record_by_id(projectId: str, tableId: str, recordId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a record by ID.
 
@@ -600,7 +612,7 @@ async def upsert_records(projectId: str, tableId: str, fieldsToMergeOn: list[str
         projectId: The unique ID of the project.
         tableId: The unique ID of the table.
         fieldsToMergeOn: Field titles or IDs used to find existing records. Between 1 and 3 fields.
-        records_json: List of JSON objects of field values. Each list item is one JSON object string.
+        records_json: List of JSON objects of field values. Each list item is one JSON object string. DateTime values must use ISO 8601 format (2026-06-22T15:00:00-04:00).
             Example: ["{\"Name\":\"Alpha\",\"Status\":\"Open\"}", "{\"Name\":\"Beta\",\"Status\":\"Closed\"}"]
     """
     if not fieldsToMergeOn:
@@ -630,6 +642,10 @@ async def count_records(projectId: str, tableId: str, where: str = "", whereTz: 
 async def list_all_linked_records(projectId: str, tableId: str, linkFieldId: str, recordId: str, where: str = "", sort: str = "", page: int = 1, pageSize: int = 50, include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """List records linked through a link field.
 
+    Returns the backend record envelope keyed by ``records`` (with
+    ``nestedNext`` when more pages are available). Pagination bounds are
+    page >= 1 and 1 <= pageSize <= 1000.
+
     Args:
         projectId: The unique ID of the project.
         tableId: The unique ID of the table containing the link field.
@@ -637,10 +653,14 @@ async def list_all_linked_records(projectId: str, tableId: str, linkFieldId: str
         recordId: Primary key of the source record.
         where: Optional filter expression.
         sort: Optional JSON array string of sort objects.
-        page: Page number starting at 1. Defaults to 1.
-        pageSize: Records per page. Defaults to 50.
+        page: Page number starting at 1. Defaults to 1. Must be >= 1.
+        pageSize: Records per page, between 1 and 1000. Defaults to 50.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
+    if page < 1:
+        raise ValueError("page must be >= 1")
+    if pageSize < 1 or pageSize > 1000:
+        raise ValueError("pageSize must be between 1 and 1000")
     data = await get_client().list_all_linked_records(projectId, tableId, linkFieldId, recordId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, where=where, sort=sort, page=page, pageSize=pageSize)
     return _toon_collection(data)
 
@@ -706,9 +726,9 @@ async def list_all_views(tableId: str, include_all_fields: bool = False, ctx: Co
 
     Args:
         tableId: The unique ID of the table.
-        include_all_fields: Default False (common fields only). Set True for full view metadata.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_views(tableId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_views(tableId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_collection(data)
 
 
@@ -759,7 +779,7 @@ async def update_view(viewId: str, viewType: str = "grid", title: str = "", desc
     return data
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete View By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete View By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_view_by_id(viewId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a view by ID.
 
@@ -778,7 +798,7 @@ async def list_view_columns(viewId: str, include_all_fields: bool = False, ctx: 
         viewId: The unique ID of the view.
         include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_view_columns(viewId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_view_columns(viewId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_collection(data)
 
 
@@ -841,9 +861,9 @@ async def list_shared_views(tableId: str, include_all_fields: bool = False, ctx:
 
     Args:
         tableId: The unique ID of the table.
-        include_all_fields: Default False. Set True for all fields.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_shared_views(tableId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_shared_views(tableId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_collection(data)
 
 
@@ -894,7 +914,7 @@ async def get_shared_project(projectId: str, include_all_fields: bool = False, c
 
     Args:
         projectId: The unique ID of the project.
-        include_all_fields: Default False. Set True for all fields.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     return await get_client().get_shared_base(projectId, get_user_token(), include_all_fields=include_all_fields)
 
@@ -942,9 +962,9 @@ async def list_all_hooks(tableId: str, include_all_fields: bool = False, ctx: Co
 
     Args:
         tableId: The unique ID of the table.
-        include_all_fields: Default False (common fields only). Set True for notifications and trigger data.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_hooks(tableId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_hooks(tableId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_collection(data)
 
 
@@ -955,7 +975,7 @@ async def get_hook_by_id(tableId: str, hookId: str, include_all_fields: bool = F
     Args:
         tableId: The unique ID of the table.
         hookId: Hook ID.
-        include_all_fields: Default False. Set True for all fields.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     return await get_client().get_hook_by_id(tableId, hookId, get_user_token(), include_all_fields=include_all_fields)
 
@@ -1000,7 +1020,7 @@ async def update_hook(tableId: str, hookId: str, title: str = "", description: s
     return await get_client().update_hook(tableId, hookId, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE, title=title, description=description, operation=operation, type=type, notification_json=notification_json, active=active, event=event)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Hook By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Hook By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_hook_by_id(hookId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a webhook rule by ID.
 
@@ -1022,9 +1042,9 @@ async def list_all_comments(tableId: str, recordId: str, include_all_fields: boo
     Args:
         tableId: The unique ID of the table.
         recordId: Primary key of the record.
-        include_all_fields: Default False (common fields only; comment text is in full mode). Set True for all fields.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_all_comments(tableId, recordId, get_user_token(), include_all_fields=include_all_fields)
+    data = await get_client().list_all_comments(tableId, recordId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False)
     return _toon_collection(data)
 
 
@@ -1054,7 +1074,7 @@ async def update_comment(commentId: str, tableId: str, comment: str, ctx: Contex
     return await get_client().update_comment(commentId, tableId, comment, get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
-@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Comment By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Delete Comment By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_comment_by_id(commentId: str, ctx: Context = None) -> dict[str, Any]:
     """Delete a comment by ID.
 
@@ -1110,18 +1130,22 @@ async def export_view(viewId: str, exportAs: str, options_json: str = "", ctx: C
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="List Jobs", readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-async def list_jobs(projectId: str, job: str = "", status: str = "", ctx: Context = None) -> dict[str, Any]:
+async def list_jobs(projectId: str, job: str = "", status: str = "", include_all_fields: bool = False, ctx: Context = None) -> dict[str, Any]:
     """List asynchronous jobs for a project, such as exports and duplicates.
+
+    Returns an envelope keyed by ``jobs`` applied through TOON; job records may
+    include id, job, status, base_id and fk_user_id.
 
     Args:
         projectId: The unique ID of the project.
         job: Optional job type filter.
         status: Optional job status filter, for example waiting, active, completed or failed.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
-    data = await get_client().list_jobs(projectId, get_user_token(), job=job, status=status)
+    data = await get_client().list_jobs(projectId, get_user_token(), include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, job=job, status=status)
     if isinstance(data, list):
-        return {"jobs": data}
-    return data if isinstance(data, dict) else {"jobs": data}
+        return {"jobs": json_to_toon(data)}
+    return data if isinstance(data, dict) else {"jobs": json_to_toon(data)}
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Duplicate Project", readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
@@ -1179,7 +1203,7 @@ async def list_all_documents(projectId: str, workspaceId: str = "", parentId: st
         projectId: The unique ID of the project.
         workspaceId: Optional workspace ID. Omit to use the first available workspace.
         parentId: Optional parent document ID. Omit to list all documents as a flat array; use "root" for top-level documents or a document ID for its direct children.
-        include_all_fields: Default False (common fields only). Set True for all fields including metadata and timestamps.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     data = await get_client().list_all_documents(projectId, workspaceId or None, include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, parentId=parentId, api_key=get_user_token())
     return _toon_collection(data)
@@ -1193,7 +1217,7 @@ async def get_document_by_id(projectId: str, docId: str, workspaceId: str = "", 
         projectId: The unique ID of the project.
         docId: The unique ID of the document.
         workspaceId: Optional workspace ID. Omit to use the first available workspace.
-        include_all_fields: Default False (common fields only). Set True to include content, meta and timestamps.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     return await get_client().get_document_by_id(projectId, docId, workspaceId or None, include_all_fields=include_all_fields, api_key=get_user_token())
 
@@ -1239,7 +1263,7 @@ async def update_document(projectId: str, docId: str, version: int, workspaceId:
     return await get_client().update_document(projectId, docId, version, workspaceId or None, title=title, content_json=content_json, meta_json=meta_json, api_key=get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
-@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Document By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Delete Document By Id", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
 async def delete_document_by_id(projectId: str, docId: str, workspaceId: str = "", ctx: Context = None) -> dict[str, Any]:
     """Delete a document by ID.
 
@@ -1264,7 +1288,7 @@ async def duplicate_document(projectId: str, docId: str, workspaceId: str = "", 
     return await get_client().duplicate_document(projectId, docId, workspaceId or None, title=title, api_key=get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
-@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Reorder Or Move Document", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+@mcp.tool(tags={"primary", "nocodb"}, annotations=ToolAnnotations(title="Reorder Document", readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False))
 async def reorder_document(projectId: str, docId: str, workspaceId: str = "", order: float = None, parentId: str = "", ctx: Context = None) -> dict[str, Any]:
     """Reorder a document among siblings or move it to another parent.
 
@@ -1286,11 +1310,11 @@ async def search_documents(projectId: str, search: str, workspaceId: str = "", i
         projectId: The unique ID of the project.
         search: Text to search for in document titles and content.
         workspaceId: Optional workspace ID. Omit to use the first available workspace.
-        include_all_fields: Default False (common fields only). Set True to include path, icon, full snippet and timestamps.
+        include_all_fields: Default False (common fields only). Set True for all fields.
     """
     if not search.strip():
         raise ValueError("search must not be empty")
-    data = await get_client().search_documents(projectId, search, workspaceId or None, include_all_fields=include_all_fields if ALLOW_ALL_AGGREGATE else False, api_key=get_user_token())
+    data = await get_client().search_documents(projectId, search, workspaceId or None, include_all_fields=include_all_fields, api_key=get_user_token())
     return _toon_collection(data)
 
 
@@ -1316,7 +1340,7 @@ async def update_document_share(projectId: str, docId: str, include_subtree: boo
         include_subtree: Whether child documents are included in the public share.
         workspaceId: Optional workspace ID. Omit to use the first available workspace.
     """
-    return await get_client().update_document_share(projectId, docId, include_subtree, workspaceId or None, api_key=get_user_token())
+    return await get_client().update_document_share(projectId, docId, include_subtree, workspaceId or None, api_key=get_user_token(), include_all_fields=ALLOW_ALL_AGGREGATE)
 
 
 @mcp.tool(tags={"advanced", "nocodb"}, annotations=ToolAnnotations(title="Unshare Document", readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
@@ -1337,9 +1361,17 @@ async def unshare_document(projectId: str, docId: str, workspaceId: str = "", ct
 
 def main():
     """Run the NocoDB MCP server."""
-    if not os.getenv("NOCODB_BASE_URL"):
+    base_url = os.getenv("NOCODB_BASE_URL", "").strip()
+    if not base_url:
         print("ERROR: NOCODB_BASE_URL environment variable is required", file=sys.stderr)
         print("Example: export NOCODB_BASE_URL=http://nocodb-app:8080", file=sys.stderr)
+        sys.exit(1)
+    if not base_url.startswith(("http://", "https://")):
+        print("ERROR: NOCODB_BASE_URL must start with http:// or https://", file=sys.stderr)
+        sys.exit(1)
+    public_url = os.getenv("NOCODB_PUBLIC_URL", "").strip()
+    if public_url and not public_url.startswith(("http://", "https://")):
+        print("ERROR: NOCODB_PUBLIC_URL must start with http:// or https://", file=sys.stderr)
         sys.exit(1)
 
     port_env = os.getenv("MCP_SERVER_PORT")
@@ -1347,9 +1379,16 @@ def main():
         print("ERROR: MCP_SERVER_PORT environment variable is required", file=sys.stderr)
         print("Example: export MCP_SERVER_PORT=9428", file=sys.stderr)
         sys.exit(1)
+    try:
+        port = int(port_env)
+    except ValueError:
+        print("ERROR: MCP_SERVER_PORT must be an integer", file=sys.stderr)
+        sys.exit(1)
+    if port < 1 or port > 65535:
+        print("ERROR: MCP_SERVER_PORT must be between 1 and 65535", file=sys.stderr)
+        sys.exit(1)
 
     host = "0.0.0.0"
-    port = int(port_env)
     path = "/mcp"
     if IS_STATEFUL:
         app = mcp.http_app(path=path)

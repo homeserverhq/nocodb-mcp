@@ -20,6 +20,10 @@ MCP_SERVER_PORT = os.environ.get("MCP_SERVER_PORT", "9428")
 MCP_HOST = os.environ.get("MCP_HOST", "localhost")
 MCP_URL = os.environ.get("MCP_URL", f"http://{MCP_HOST}:{MCP_SERVER_PORT}/mcp")
 API_KEY = os.environ.get("API_KEY", "")
+NOCODB_BASE_URL = os.environ.get("NOCODB_BASE_URL", "")
+NOCODB_PUBLIC_URL = os.environ.get("NOCODB_PUBLIC_URL", "")
+PUBLIC_ORIGIN = (NOCODB_PUBLIC_URL or NOCODB_BASE_URL).rstrip("/")
+ALLOW_ALL_AGGREGATE = os.environ.get("ALLOW_ALL_AGGREGATE", "false").lower() in ("true", "1", "yes")
 MCP_HEADERS = {"Authorization": f"Bearer {API_KEY}"}
 
 rid = uuid.uuid4().hex[:8]
@@ -275,7 +279,7 @@ async def wait_for_job(session: MCPSession, base_id: str, job_id: str, timeout: 
         result = await session.call_tool("list_jobs", {"projectId": base_id})
         if not is_error(result):
             data = extract_content(result)
-            jobs = data.get("jobs", data) if isinstance(data, dict) else data
+            jobs = decode_items(data)
             if isinstance(jobs, list):
                 for job in jobs:
                     if str(job.get("id")) == str(job_id):
@@ -473,7 +477,8 @@ async def main() -> None:
             await run_test(session, "D13 update_shared_view", "update_shared_view", {"viewId": vid, "password": "mcp-test-password"})
             await run_test(session, "D14 delete_shared_view", "delete_shared_view", {"viewId": vid})
             await run_test(session, "D15 create_shared_project", "create_shared_project", {"projectId": bid})
-            await run_test(session, "D16 get_shared_project", "get_shared_project", {"projectId": bid, "include_all_fields": True})
+            await run_test(session, "D16 get_shared_project", "get_shared_project", {"projectId": bid, "include_all_fields": True},
+                           check=lambda d: isinstance(d, dict) and isinstance(d.get("url"), str) and bool(PUBLIC_ORIGIN) and d["url"].startswith(PUBLIC_ORIGIN))
             await run_test(session, "D17 update_shared_project", "update_shared_project", {"projectId": bid, "roles": "viewer"})
             await run_test(session, "D18 delete_shared_project", "delete_shared_project", {"projectId": bid})
 
@@ -567,14 +572,24 @@ async def main() -> None:
                 "projectId": bid, "tableId": tid, "recordId": rid1, "include_all_fields": True,
             })
             attachment_url = None
+            attachment_obj = None
             if isinstance(full_rec, dict):
                 atts = full_rec.get("fields", {}).get("Attachment") or []
                 if atts and isinstance(atts, list):
+                    attachment_obj = atts[0]
                     attachment_url = atts[0].get("url") or atts[0].get("path")
+            path_value = attachment_obj.get("path") if isinstance(attachment_obj, dict) else None
+            if isinstance(path_value, str) and PUBLIC_ORIGIN and path_value.startswith(PUBLIC_ORIGIN):
+                results.append({"label": "G14b attachment public url", "tool": "get_record_by_id", "status": "PASSED", "data": {"path_prefix": PUBLIC_ORIGIN}})
+                log("  PASS G14b attachment public url")
+            else:
+                reason = f"attachment path {path_value!r} does not start with public origin {PUBLIC_ORIGIN!r}"
+                results.append({"label": "G14b attachment public url", "tool": "get_record_by_id", "status": "FAILED", "reason": reason})
+                log(f"  FAIL G14b attachment public url: {reason[:200]}")
             if attachment_url:
                 await run_test(session, "G15 get_attachment_download_url", "get_attachment_download_url", {
                     "tableId": tid, "fieldId": attach_fid, "recordId": rid1, "urlOrPath": attachment_url,
-                }, check=lambda d: isinstance(d, dict) and bool(d.get("url") or d.get("path")))
+                }, check=lambda d: isinstance(d, dict) and bool(d.get("url") or d.get("path")) and bool(PUBLIC_ORIGIN) and str(d.get("url") or d.get("path")).startswith(PUBLIC_ORIGIN))
             else:
                 await run_test(session, "G15 get_attachment_download_url", "get_attachment_download_url", {
                     "tableId": tid, "fieldId": attach_fid, "recordId": rid1, "urlOrPath": "missing",
@@ -599,8 +614,9 @@ async def main() -> None:
 
             comment = await run_test(session, "I1 create_comment", "create_comment", {"tableId": tid, "recordId": rid1, "comment": "MCP test comment"})
             comment_id = pick_id(comment) or "0"
+            comment_check = (lambda d: any("MCP test comment" in str(c.get("comment", "")) for c in decode_items(d))) if ALLOW_ALL_AGGREGATE else (lambda d: any(str(c.get("id")) == comment_id for c in decode_items(d)))
             await run_test(session, "I2 list_all_comments", "list_all_comments", {"tableId": tid, "recordId": rid1, "include_all_fields": True},
-                           check=lambda d: any("MCP test comment" in str(c.get("comment", "")) for c in decode_items(d)))
+                           check=comment_check)
             await run_test(session, "I3 update_comment", "update_comment", {"commentId": comment_id, "tableId": tid, "comment": "Updated MCP test comment"})
             await run_test(session, "I4 count_comments", "count_comments", {"tableId": tid, "ids": [rid1]})
             await run_test(session, "I5 delete_comment_by_id", "delete_comment_by_id", {"commentId": comment_id})
@@ -714,6 +730,14 @@ async def main() -> None:
                         duplicate_project_id = str(result_obj.get("id") or "") or None
                 else:
                     results.append({"label": "M1b duplicate_project job completed", "tool": "list_jobs", "status": "FAILED", "reason": f"Job did not complete: {job}"})
+            if not duplicate_project_id:
+                invoked.add("list_all_projects")
+                bases_after = await session.call_tool("list_all_projects", {"workspaceId": workspace_id})
+                if not is_error(bases_after):
+                    for b in decode_items(extract_content(bases_after)):
+                        if b.get("title") == make_name("DuplicatedBase") and b.get("id"):
+                            duplicate_project_id = str(b["id"])
+                            break
             if duplicate_project_id:
                 created_base_ids.add(duplicate_project_id)
                 await run_test(session, "M2 get duplicated base", "get_project_by_id", {"projectId": duplicate_project_id})
