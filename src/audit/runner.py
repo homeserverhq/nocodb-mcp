@@ -70,8 +70,8 @@ def _residue(run: Run, adapter: NocoDBAdapter) -> None:
             f"{count} record(s) still match {report['prefix']}: {examples}",
         )
     for resource, error in report["errors"].items():
-        run.record("residue", "fixture_scan", f"{resource} scan skipped",
-                   "", "SKIP", error)
+        run.record("residue", "fixture_scan", f"{resource} snapshot fetch failed",
+                   "", "FAIL", error)
     for resource, reason in report.get("side_effects", {}).items():
         run.record("residue", "side_effect",
                    f"{resource} snapshot documented skip", "", "SKIP", reason)
@@ -140,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
         run.adapter = adapter
         warnings = adapter.preflight(run.run_id, full=bool(args.all))
         run.allowed_values.update(adapter.allowed_mutation_ids)
+        for entry in (adapter.snapshot_before.get("resources") or {}).values():
+            for key in entry.get("ids", set()):
+                for part in str(key).split(":"):
+                    if part and part != "root" and part not in run.allowed_values:
+                        run.forbidden_ids.add(part)
         run.warnings.extend(warnings)
         if adapter.tenant:
             clients["tenant"] = AuditClient(url=args.url, token=adapter.tenant_token())

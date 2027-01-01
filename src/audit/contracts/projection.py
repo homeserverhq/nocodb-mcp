@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
@@ -204,6 +205,8 @@ WRITE_GATE_TOOLS = [
     "update_sort",
     "create_record",
     "update_record",
+    "upsert_records",
+    "upload_attachment",
     "add_view_column",
     "update_view_column",
     "create_shared_view",
@@ -397,6 +400,11 @@ def write_gate_all_create_update(sc: Scenario) -> None:
     _check_gate(sc, flag, "field", created_field, updated_field,
                 field_default, field_full)
 
+    attach_field = create_field(
+        sc, base_id, table_id, "writegate-attachment", "Attachment",
+        field_type="Attachment",
+    )
+
     status_default = as_dict(sc.call("writegate status default", "get_field_by_id", {
         "projectId": base_id, "fieldId": status_id,
     }))
@@ -447,6 +455,34 @@ def write_gate_all_create_update(sc: Scenario) -> None:
         "fields_json": json.dumps({"Score": 4}),
     }))
     _check_gate(sc, flag, "record", created_record, updated_record,
+                record_default, record_full)
+
+    upsert_record = _unwrap(sc.call("writegate upsert records", "upsert_records", {
+        "projectId": base_id,
+        "tableId": table_id,
+        "fieldsToMergeOn": ["Name"],
+        "records_json": [json.dumps({"Name": "WriteGate Record", "Score": 5})],
+    }))
+    require(bool(str(upsert_record.get("id") or "")),
+            "upsert_records returned no record id")
+    _check_gate(sc, flag, "upsert_records", upsert_record, None,
+                record_default, record_full)
+
+    uploaded_record = _unwrap(sc.call("writegate upload attachment",
+                                      "upload_attachment", {
+                                          "projectId": base_id,
+                                          "tableId": table_id,
+                                          "recordId": record_id,
+                                          "fieldId": attach_field,
+                                          "filename": f"{sc.fixture('writegate-attach')}.txt",
+                                          "contentType": "text/plain",
+                                          "fileBase64": base64.b64encode(
+                                              b"write-gate attachment"
+                                          ).decode("ascii"),
+                                      }))
+    require(bool(str(uploaded_record.get("id") or "")),
+            "upload_attachment returned no record id")
+    _check_gate(sc, flag, "upload_attachment", uploaded_record, None,
                 record_default, record_full)
 
     added_column = as_dict(sc.call("writegate add column", "add_view_column", {

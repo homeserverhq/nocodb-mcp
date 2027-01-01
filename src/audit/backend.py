@@ -90,9 +90,10 @@ class NocoDBAdapter:
         headers = {"Content-Type": "application/json"}
         if token:
             headers["xc-auth"] = token
-        return self.client.request(
-            method, f"{self.base_url}{path}", headers=headers, **kwargs
-        )
+        with httpx.Client(timeout=self.client.timeout) as client:
+            return client.request(
+                method, f"{self.base_url}{path}", headers=headers, **kwargs
+            )
 
     def _list_bases(self) -> list[dict[str, Any]]:
         if not self.workspace_id:
@@ -147,14 +148,16 @@ class NocoDBAdapter:
                 ):
                     nodes.append(node)
                 children = node.get("filters")
-                if isinstance(children, list):
+                if isinstance(children, dict):
+                    walk(children)
+                elif isinstance(children, list):
                     for child in children:
                         walk(child)
             elif isinstance(node, list):
                 for item in node:
                     walk(item)
 
-        if isinstance(data, dict) and isinstance(data.get("list"), list):
+        if isinstance(data, dict) and "list" in data:
             walk(data["list"])
         else:
             walk(data)
@@ -505,16 +508,14 @@ class NocoDBAdapter:
                 examples[name] = sorted(matches)[:5]
             if before and name in before:
                 before_entry = before[name]
-                if before_entry.get("count", 0) != after_entry.get("count", 0):
-                    count_diffs[name] = {
-                        "before": before_entry.get("count", 0),
-                        "after": after_entry.get("count", 0),
-                    }
+                count_diffs[name] = {
+                    "before": before_entry.get("count", 0),
+                    "after": after_entry.get("count", 0),
+                }
                 missing = sorted(
                     before_entry.get("ids", set()) - after_entry.get("ids", set())
                 )
-                if missing:
-                    missing_pre_existing[name] = missing[:10]
+                missing_pre_existing[name] = missing[:10]
         return {
             "prefix": prefix,
             "counts": counts,

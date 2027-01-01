@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import traceback
 import uuid
@@ -17,7 +18,7 @@ MUTATING_PREFIXES = (
     "dismiss_", "empty_", "restore_", "tag_", "untag_", "add_", "share_",
     "scan_", "run_", "create_", "upload_", "copy_", "link_", "unlink_",
     "replace_", "duplicate_", "reorder_", "export_", "hide_", "show_",
-    "unshare_",
+    "unshare_", "upsert_",
 )
 TARGET_KEYS = {
     "id", "ids", "workspaceId", "projectId", "tableId", "fieldId", "field_id",
@@ -25,7 +26,31 @@ TARGET_KEYS = {
     "docId", "commentId", "hookId", "columnId", "fk_column_id", "parentId",
     "parent_id", "parent_comment_id", "display_field_id",
 }
+RECORD_FIELD_PAYLOAD_KEYS = {"fields_json", "records_json"}
+ID_LIKE_RE = re.compile(r"^(?:rec|tbl|fld|vw|doc|nc|p|m|c)_[A-Za-z0-9-]{2,}$")
 IMPLICIT_SCOPE_TOOLS: set[str] = set()
+
+
+def mutating_tool_names(tools: list[dict[str, Any]]) -> set[str]:
+    """Tool names whose live metadata declares readOnlyHint=False."""
+    names: set[str] = set()
+    for tool in tools:
+        name = str(tool.get("name") or "")
+        annotations = tool.get("annotations") or {}
+        if name and annotations.get("readOnlyHint") is False:
+            names.add(name)
+    return names
+
+
+def _parse_json_payload(value: Any) -> Any:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                return json.loads(stripped)
+            except (ValueError, TypeError):
+                return None
+    return None
 
 
 @dataclass
@@ -64,6 +89,7 @@ class Run:
         self.adapter = adapter
         self.domains = domains
         self.run_id = run_id or uuid.uuid4().hex[:8]
+        self._mutating_tools: set[str] | None = None
         self.results: list[Result] = []
         self.failures = 0
         self.skips = 0
@@ -72,6 +98,7 @@ class Run:
         self.skipped_tools: dict[str, str] = {}
         self.owned_ids: set[str] = set()
         self.allowed_values: set[str] = set()
+        self.forbidden_ids: set[str] = set()
         self.warnings: list[str] = []
         self.tenant: dict[str, Any] = {}
         self.workspace_id: str = ""
@@ -79,6 +106,14 @@ class Run:
     @property
     def client(self) -> AuditClient:
         return self.clients["primary"]
+
+    def is_mutating_tool(self, tool: str) -> bool:
+        if self._mutating_tools is None:
+            try:
+                self._mutating_tools = mutating_tool_names(self.client.tools())
+            except Exception:
+                self._mutating_tools = set()
+        return tool in self._mutating_tools or tool.startswith(MUTATING_PREFIXES)
 
     def own(self, *values: Any) -> str:
         first = ""
@@ -229,16 +264,57 @@ class Scenario:
                 if self._is_target_key(str(key)):
                     self._collect_value_targets(item, targets)
 
+    def _is_foreign_like(self, value: str) -> bool:
+        return value in self.run.forbidden_ids or bool(ID_LIKE_RE.match(value))
+
+    def _collect_json_targets(self, value: Any, targets: list[str],
+                              *, record_payload: bool = False) -> None:
+        parsed = _parse_json_payload(value)
+        if parsed is not None:
+            self._collect_json_targets(parsed, targets,
+                                       record_payload=record_payload)
+            return
+        if isinstance(value, str):
+            if value and self._is_foreign_like(value):
+                targets.append(value)
+            return
+        if isinstance(value, bool):
+            return
+        if isinstance(value, (int, float)):
+            return
+        if isinstance(value, (list, tuple, set)):
+            for item in value:
+                self._collect_json_targets(item, targets,
+                                           record_payload=record_payload)
+            return
+        if isinstance(value, dict):
+            for key, item in value.items():
+                key_text = str(key)
+                if self._is_target_key(key_text):
+                    self._collect_value_targets(item, targets)
+                    continue
+                if (record_payload and isinstance(item, list) and item
+                        and all(isinstance(element, str) for element in item)):
+                    targets.extend(element for element in item if element)
+                    continue
+                self._collect_json_targets(item, targets,
+                                           record_payload=record_payload)
+
     def _collect_targets(self, args: dict[str, Any]) -> list[str]:
         targets: list[str] = []
         for key, value in args.items():
-            if not self._is_target_key(str(key)):
-                continue
-            self._collect_value_targets(value, targets)
+            key_text = str(key)
+            if self._is_target_key(key_text):
+                self._collect_value_targets(value, targets)
+            elif key_text.endswith("_json"):
+                self._collect_json_targets(
+                    value, targets,
+                    record_payload=key_text in RECORD_FIELD_PAYLOAD_KEYS,
+                )
         return targets
 
     def _guard(self, tool: str, args: dict[str, Any]) -> None:
-        if not tool.startswith(MUTATING_PREFIXES):
+        if not self.run.is_mutating_tool(tool):
             return
         for target in self._collect_targets(args):
             if not target:

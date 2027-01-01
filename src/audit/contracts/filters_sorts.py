@@ -166,3 +166,70 @@ def filters_and_sorts_lifecycle(sc: Scenario) -> None:
     sc.expect_error("repeat delete sort fails", "delete_sort_by_id", {
         "projectId": base_id, "viewId": view_id, "id": sort_id,
     }, contains=("404", "not found", "not exist", "422"))
+
+
+@scenario("filters_sorts", "snapshot_filter_coverage_probe",
+          tools=["create_filter"])
+def snapshot_filter_coverage_probe(sc: Scenario) -> None:
+    adapter = sc.run.adapter
+    if adapter is None:
+        return
+    baseline_snapshot = adapter.snapshot()
+    base_id = create_base(sc, "snapshot-probe-base")
+    table_id = create_table(sc, base_id, "snapshot-probe", BASE_FIELDS)
+    table = get_table_full(sc, base_id, table_id, "snapshot probe table metadata")
+    ids = field_ids(table)
+    view_id = str((table.get("views") or [{}])[0].get("id") or "")
+    name_id = ids.get("Name")
+    require(bool(view_id and name_id), "snapshot probe fixture missing view/field")
+    sc.own(view_id, *ids.values())
+
+    created = sc.call("snapshot probe create filter", "create_filter", {
+        "projectId": base_id,
+        "viewId": view_id,
+        "field_id": name_id,
+        "operator": "eq",
+        "value": "Snapshot Probe",
+    })
+    nodes = decode_filter_nodes(created)
+    filter_id = next((str(n.get("id")) for n in nodes if n.get("field_id")), "")
+    require(bool(filter_id), "snapshot probe create_filter returned no filter id")
+    sc.own(filter_id)
+
+    raw_tree = adapter._get(
+        f"/api/v3/meta/bases/{base_id}/views/{view_id}/filters"
+    )
+    walked_nodes = adapter._walk_filter_nodes(raw_tree)
+    walked_ids = {str(node.get("id")) for node in walked_nodes}
+    ok = filter_id in walked_ids
+    sc._record(
+        "live filter tree walk counts created filter", "", "PASS" if ok else "FAIL",
+        f"nodes={len(walked_nodes)} ids={sorted(walked_ids)[:5]}",
+    )
+    require(ok, "filter tree traversal did not find the created filter")
+
+    snapshot = adapter.snapshot()
+    filter_ids = snapshot["resources"]["filters"]["ids"]
+    matched = [key for key in filter_ids
+               if str(key).endswith(f":{filter_id}")]
+    ok = bool(matched)
+    sc._record(
+        "snapshot counts live filter", "", "PASS" if ok else "FAIL",
+        f"filter_count={len(filter_ids)} matched={matched[:3]}",
+    )
+    require(ok, "snapshot() did not count the live created filter")
+
+    original_before = adapter.snapshot_before
+    if not original_before:
+        adapter.snapshot_before = baseline_snapshot
+    try:
+        report = adapter.residue(sc.run.run_id)
+    finally:
+        adapter.snapshot_before = original_before
+    diff = report.get("count_diffs", {}).get("filters")
+    detected = bool(diff and diff.get("after", 0) > diff.get("before", 0))
+    sc._record(
+        "residue detects leaked fixture filter", "", "PASS" if detected else "FAIL",
+        f"filters count_diff={diff}",
+    )
+    require(detected, "residue() did not detect the leaked fixture filter")
