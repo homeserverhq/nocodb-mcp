@@ -19,7 +19,7 @@ NocoDB backend API. It exposes **84 MCP tools** covering **11 resource domains**
   and maximize context window efficiency.
 - **🚀 Efficient Gets** — GET responses return only commonly used fields by
   default. Full objects are available via an `include_all_fields` flag.
-- **🧪 Comprehensive Testing** — 119 automated tests covering all tool domains,
+- **🧪 Comprehensive Testing** — 120 automated tests covering all tool domains,
   run via the test runner pipeline.
 - **🏷️ Tool Annotations** — All tools expose standard MCP ToolAnnotations hints
   (readOnlyHint, destructiveHint, idempotentHint, openWorldHint). The tags field carries
@@ -30,6 +30,7 @@ NocoDB backend API. It exposes **84 MCP tools** covering **11 resource domains**
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `NOCODB_BASE_URL` | Yes | Docker-internal URL of the NocoDB API (e.g. `http://nocodb-app:8080`) |
+| `NOCODB_PUBLIC_URL` | Yes | External client-facing URL of your NocoDB instance (e.g. `https://nocodb.example.com`). When set, certain tools apply this base URL to the response. Falls back to `NOCODB_BASE_URL` if unset. |
 | `MCP_SERVER_PORT` | Yes | Port number the MCP server listens on |
 | `ALLOW_ALL_AGGREGATE` | No | When `true`, aggregate listing tools honor the `include_all_fields` parameter. When `false` (default), the parameter is silently forced to `False` for aggregate list operations. |
 | `IS_STATEFUL` | No | When `true`, uses stateful Streamable HTTP with session tracking. When `false` (default), uses stateless mode. |
@@ -44,6 +45,7 @@ NocoDB backend API. It exposes **84 MCP tools** covering **11 resource domains**
 3. Run the server:
    ```bash
    export NOCODB_BASE_URL=http://nocodb-app:8080
+   export NOCODB_PUBLIC_URL=https://nocodb.example.com
    export MCP_SERVER_PORT=80
    python -m src.main
    ```
@@ -56,6 +58,7 @@ Build and run the server using Docker:
 docker build -t nocodb-mcp:latest .
 docker run -d --name nocodb-mcp \
     -e NOCODB_BASE_URL="http://nocodb-app:8080" \
+    -e NOCODB_PUBLIC_URL="https://nocodb.example.com" \
     -e MCP_SERVER_PORT=80 \
     nocodb-mcp:latest
 ```

@@ -5,6 +5,7 @@ import json
 import os
 import re
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -26,9 +27,10 @@ COMMON_FIELDS: dict[str, set[str]] = {
     "hook": {"id", "title", "operation", "active", "type", "fk_model_id"},
     "comment": {"id", "row_id", "created_by", "parent_comment_id", "fk_model_id"},
     "shared_view": {"id", "title", "view_id", "uuid", "fk_view_id"},
-    "shared_base": {"id", "title", "uuid", "fk_workspace_id"},
+    "shared_base": {"uuid", "roles", "url"},
     "document": {"id", "title", "parent_id", "order", "version", "has_children"},
     "document_search": {"id", "title", "parent_id", "match", "snippet"},
+    "job": {"id", "job", "status", "base_id", "fk_user_id"},
 }
 
 
@@ -77,6 +79,11 @@ def _filter_filter_tree(data: Any) -> Any:
     return {k: v for k, v in data.items() if k in common}
 
 
+_ISO_DATETIME_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+)
+
+
 def _normalize_datetime(value: str) -> str:
     """Validate ISO 8601 datetime with explicit UTC offset and convert to UTC storage form.
 
@@ -84,15 +91,11 @@ def _normalize_datetime(value: str) -> str:
     """
     if not isinstance(value, str):
         return value
-    if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+(?:[+-]\d{2}:\d{2})$", value) or re.match(
-        r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$", value
-    ):
-        parsed = dt.datetime.fromisoformat(value)
+    if _ISO_DATETIME_RE.match(value):
+        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
         parsed = parsed.astimezone(dt.timezone.utc)
         return parsed.strftime("%Y-%m-%d %H:%M:%S")
-    if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", value) or re.match(
-        r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", value
-    ):
+    if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}", value):
         raise ValueError(
             f"Invalid datetime: {value}. Timezone offset is required. "
             "Must use format: 2026-06-22T15:00:00-04:00"
@@ -132,6 +135,102 @@ def _denormalize_response(data: Any) -> Any:
         return [_denormalize_response(v) for v in data]
     if isinstance(data, str):
         return _denormalize_datetime(data)
+    return data
+
+
+def _validate_origin(url: str, name: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"{name} must be a valid http:// or https:// origin, got '{url}'")
+
+
+def _origin(url: str) -> str:
+    parsed = urlsplit(url)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+_URL_KEYS = {"url", "signedUrl", "shareUrl", "downloadUrl", "href", "link"}
+_PATH_KEYS = {"path", "signedPath"}
+_ANCHORED_PATH_PREFIXES = ("download/", "dltemp/")
+
+
+def _is_attachment_object(data: dict[str, Any]) -> bool:
+    keys = set(data)
+    return bool(keys & {"path", "signedPath"}) and bool(
+        keys & {"mimetype", "size", "signedUrl", "title"}
+    )
+
+
+def _rewrite_url_string(
+    value: str,
+    base_origin: str,
+    public_url: str,
+    key: str,
+    *,
+    record_fields: bool = False,
+    attachment: bool = False,
+) -> str:
+    if record_fields and not attachment:
+        return value
+    if key not in _URL_KEYS and key not in _PATH_KEYS:
+        return value
+    if value == base_origin:
+        return public_url
+    if value.startswith(base_origin + "/"):
+        return public_url + value[len(base_origin):]
+    if value.startswith(_ANCHORED_PATH_PREFIXES):
+        return public_url + "/" + value.lstrip("/")
+    return value
+
+
+def _rewrite_public_urls(
+    data: Any,
+    base_url: str,
+    public_url: str,
+    key: str = "",
+    *,
+    record_fields: bool = False,
+    attachment: bool = False,
+) -> Any:
+    if isinstance(data, dict):
+        is_attachment = _is_attachment_object(data)
+        result: dict[str, Any] = {}
+        for child_key, child_value in data.items():
+            child_record_fields = record_fields or (
+                str(child_key) == "fields"
+                and isinstance(child_value, dict)
+                and not is_attachment
+            )
+            result[child_key] = _rewrite_public_urls(
+                child_value,
+                base_url,
+                public_url,
+                str(child_key),
+                record_fields=child_record_fields,
+                attachment=is_attachment,
+            )
+        return result
+    if isinstance(data, list):
+        return [
+            _rewrite_public_urls(
+                item,
+                base_url,
+                public_url,
+                key,
+                record_fields=record_fields,
+                attachment=attachment,
+            )
+            for item in data
+        ]
+    if isinstance(data, str):
+        return _rewrite_url_string(
+            data,
+            _origin(base_url),
+            public_url,
+            key,
+            record_fields=record_fields,
+            attachment=attachment,
+        )
     return data
 
 
@@ -197,12 +296,23 @@ def _filter_record_response(data: Any, fields: set[str]) -> Any:
 class NocoDBClient:
     """Client for the NocoDB CE API with per-request bearer token passthrough."""
 
-    def __init__(self, base_url: Optional[str] = None):
-        self.base_url = (base_url or os.getenv("NOCODB_BASE_URL", "")).rstrip("/")
-        if not self.base_url:
+    def __init__(self, base_url: Optional[str] = None, public_url: Optional[str] = None):
+        base = (base_url or os.getenv("NOCODB_BASE_URL", "")).strip().rstrip("/")
+        if not base:
             raise ValueError(
                 "NocoDB URL required. Set NOCODB_BASE_URL env var or pass base_url."
             )
+        public = (public_url or os.getenv("NOCODB_PUBLIC_URL", "")).strip().rstrip("/") or base
+        _validate_origin(base, "NOCODB_BASE_URL")
+        _validate_origin(public, "NOCODB_PUBLIC_URL")
+        self.base_url = base
+        self.public_url = public
+
+    def _finalize(self, data: Any) -> Any:
+        """Normalize timestamps and rewrite client-facing URLs to the public origin."""
+        return _rewrite_public_urls(
+            _denormalize_response(data), self.base_url, self.public_url
+        )
 
     def _get_headers(self, api_key: Optional[str] = None) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -290,13 +400,13 @@ class NocoDBClient:
 
     async def check_server_status(self, api_key: Optional[str] = None) -> Any:
         data = await self.get("/api/v1/health", api_key)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def list_all_workspaces(self, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get("/api/v3/meta/workspaces", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["workspace"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     # ------------------------------------------------------------------
     # Bases (CE v2 endpoints support description + meta icon color)
@@ -311,13 +421,13 @@ class NocoDBClient:
         data = await self.get(f"/api/v2/meta/workspaces/{workspaceId}/bases", api_key, params=params or None)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["base"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def get_base_by_id(self, baseId: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get(f"/api/v2/meta/bases/{baseId}", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["base"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_base(self, workspaceId: Optional[str], title: str, description: str, iconColor: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         workspaceId = await self.resolve_workspace_id(workspaceId, api_key)
@@ -325,7 +435,7 @@ class NocoDBClient:
         data = await self.post("/api/v2/meta/bases", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["base"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_base(self, baseId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -335,10 +445,11 @@ class NocoDBClient:
             payload["description"] = fields["description"]
         if fields.get("iconColor"):
             payload["meta"] = {"icon_color": fields["iconColor"]}
-        data = await self.patch(f"/api/v2/meta/bases/{baseId}", api_key, json=payload)
+        await self.patch(f"/api/v2/meta/bases/{baseId}", api_key, json=payload)
+        data = await self.get(f"/api/v2/meta/bases/{baseId}", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["base"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_base_by_id(self, baseId: str, api_key: Optional[str] = None) -> Any:
         return await self.delete(f"/api/v2/meta/bases/{baseId}", api_key)
@@ -351,13 +462,13 @@ class NocoDBClient:
         data = await self.get(f"/api/v3/meta/bases/{baseId}/tables", api_key, params=params)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["table"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def get_table_by_id(self, baseId: str, tableId: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get(f"/api/v3/meta/bases/{baseId}/tables/{tableId}", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["table"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def _get_table_raw(self, baseId: str, tableId: str, api_key: Optional[str] = None) -> dict[str, Any]:
         return await self.get(f"/api/v3/meta/bases/{baseId}/tables/{tableId}", api_key)
@@ -372,7 +483,7 @@ class NocoDBClient:
         data = await self.post(f"/api/v3/meta/bases/{baseId}/tables", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["table"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_table(self, baseId: str, tableId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -384,7 +495,7 @@ class NocoDBClient:
         data = await self.patch(f"/api/v3/meta/bases/{baseId}/tables/{tableId}", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["table"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_table_by_id(self, baseId: str, tableId: str, api_key: Optional[str] = None) -> Any:
         return await self.delete(f"/api/v3/meta/bases/{baseId}/tables/{tableId}", api_key)
@@ -407,13 +518,13 @@ class NocoDBClient:
         data = await self.post(f"/api/v3/meta/bases/{baseId}/tables/{tableId}/fields", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["field"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def get_field_by_id(self, baseId: str, fieldId: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get(f"/api/v3/meta/bases/{baseId}/fields/{fieldId}", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["field"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_field(self, baseId: str, fieldId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -433,7 +544,7 @@ class NocoDBClient:
         data = await self.patch(f"/api/v3/meta/bases/{baseId}/fields/{fieldId}", api_key, json=_normalize_payload(payload))
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["field"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_field_by_id(self, baseId: str, fieldId: str, api_key: Optional[str] = None) -> Any:
         return await self.delete(f"/api/v3/meta/bases/{baseId}/fields/{fieldId}", api_key)
@@ -445,7 +556,7 @@ class NocoDBClient:
         data = await self.post(f"/api/v3/meta/bases/{baseId}/fields/{fieldId}/options", api_key, json={"choices": choices})
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["field"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def remove_field_options(self, baseId: str, fieldId: str, choices_json: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         choices = json.loads(choices_json)
@@ -454,7 +565,7 @@ class NocoDBClient:
         data = await self.delete(f"/api/v3/meta/bases/{baseId}/fields/{fieldId}/options", api_key, json={"choices": choices})
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["field"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     # ------------------------------------------------------------------
     # Filters (CE v3)
@@ -465,19 +576,19 @@ class NocoDBClient:
             data = data["list"]
         if not include_all_fields:
             data = _filter_filter_tree(data)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_filter(self, baseId: str, viewId: str, payload: dict[str, Any], api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.post(f"/api/v3/meta/bases/{baseId}/views/{viewId}/filters", api_key, json=payload)
         if not include_all_fields:
             data = _filter_filter_tree(data)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def replace_filters(self, baseId: str, viewId: str, filter_obj: dict[str, Any], api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.put(f"/api/v3/meta/bases/{baseId}/views/{viewId}/filters", api_key, json=filter_obj)
         if not include_all_fields:
             data = _filter_filter_tree(data)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_filter(self, baseId: str, viewId: str, payload: dict[str, Any], api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         tree = await self.get(f"/api/v3/meta/bases/{baseId}/views/{viewId}/filters", api_key)
@@ -516,7 +627,7 @@ class NocoDBClient:
         data = await self.patch(f"/api/v3/meta/bases/{baseId}/views/{viewId}/filters", api_key, json=merged)
         if not include_all_fields:
             data = _filter_filter_tree(data)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_filter_by_id(self, baseId: str, viewId: str, filterId: str, api_key: Optional[str] = None) -> Any:
         return await self.delete(f"/api/v3/meta/bases/{baseId}/views/{viewId}/filters", api_key, json={"id": filterId})
@@ -528,14 +639,14 @@ class NocoDBClient:
         data = await self.get(f"/api/v3/meta/bases/{baseId}/views/{viewId}/sorts", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["sort"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_sort(self, baseId: str, viewId: str, field_id: str, api_key: Optional[str] = None, include_all_fields: bool = False, direction: str = "asc", order_by: str = "alphabetical") -> Any:
         payload = {"field_id": field_id, "direction": direction, "order_by": order_by}
         data = await self.post(f"/api/v3/meta/bases/{baseId}/views/{viewId}/sorts", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["sort"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_sort(self, baseId: str, viewId: str, sortId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {"id": sortId}
@@ -547,7 +658,7 @@ class NocoDBClient:
         data = await self.patch(f"/api/v3/meta/bases/{baseId}/views/{viewId}/sorts", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["sort"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_sort_by_id(self, baseId: str, viewId: str, sortId: str, api_key: Optional[str] = None) -> Any:
         return await self.delete(f"/api/v3/meta/bases/{baseId}/views/{viewId}/sorts", api_key, json={"id": sortId})
@@ -560,14 +671,14 @@ class NocoDBClient:
         if not include_all_fields:
             table = await self._get_table_raw(baseId, tableId, api_key)
             data = _filter_record_response(data, _pick_record_field_names(table))
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def get_record_by_id(self, baseId: str, tableId: str, recordId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **query: Any) -> Any:
         data = await self.get(f"/api/v3/data/{baseId}/{tableId}/records/{recordId}", api_key, params=_clean_params(query) or None)
         if not include_all_fields:
             table = await self._get_table_raw(baseId, tableId, api_key)
             data = _filter_record_response(data, _pick_record_field_names(table))
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_record(self, baseId: str, tableId: str, fields_json: str, api_key: Optional[str] = None, include_all_fields: bool = False, **query: Any) -> Any:
         fields = json.loads(fields_json)
@@ -578,7 +689,7 @@ class NocoDBClient:
         if not include_all_fields:
             table = await self._get_table_raw(baseId, tableId, api_key)
             data = _filter_record_response(data, _pick_record_field_names(table))
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_record(self, baseId: str, tableId: str, recordId: str, fields_json: str, api_key: Optional[str] = None, include_all_fields: bool = False, expected_json: str = "", **query: Any) -> Any:
         fields = json.loads(fields_json)
@@ -595,11 +706,11 @@ class NocoDBClient:
         if not include_all_fields:
             table = await self._get_table_raw(baseId, tableId, api_key)
             data = _filter_record_response(data, _pick_record_field_names(table))
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_record_by_id(self, baseId: str, tableId: str, recordId: str, api_key: Optional[str] = None, **query: Any) -> Any:
         data = await self.delete(f"/api/v3/data/{baseId}/{tableId}/records", api_key, json={"id": recordId}, params=_clean_params(query) or None)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def upsert_records(self, baseId: str, tableId: str, fieldsToMergeOn: list[str], records_json: list[str], api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         records = []
@@ -613,28 +724,28 @@ class NocoDBClient:
         if not include_all_fields:
             table = await self._get_table_raw(baseId, tableId, api_key)
             data = _filter_record_response(data, _pick_record_field_names(table))
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def count_records(self, baseId: str, tableId: str, api_key: Optional[str] = None, **query: Any) -> Any:
         data = await self.get(f"/api/v3/data/{baseId}/{tableId}/count", api_key, params=_clean_params(query) or None)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def list_all_linked_records(self, baseId: str, tableId: str, linkFieldId: str, recordId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **query: Any) -> Any:
         data = await self.get(f"/api/v3/data/{baseId}/{tableId}/links/{linkFieldId}/{recordId}", api_key, params=_clean_params(query) or None)
         if not include_all_fields:
             table = await self._get_table_raw(baseId, tableId, api_key)
             data = _filter_record_response(data, _pick_record_field_names(table))
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def link_records(self, baseId: str, tableId: str, linkFieldId: str, recordId: str, relatedRecordIds: list[str], api_key: Optional[str] = None, include_all_fields: bool = False, **query: Any) -> Any:
         body = [{"id": x} for x in relatedRecordIds]
         data = await self.post(f"/api/v3/data/{baseId}/{tableId}/links/{linkFieldId}/{recordId}", api_key, json=body, params=_clean_params(query) or None)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def unlink_records(self, baseId: str, tableId: str, linkFieldId: str, recordId: str, relatedRecordIds: list[str], api_key: Optional[str] = None, **query: Any) -> Any:
         body = [{"id": x} for x in relatedRecordIds]
         data = await self.delete(f"/api/v3/data/{baseId}/{tableId}/links/{linkFieldId}/{recordId}", api_key, json=body, params=_clean_params(query) or None)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def upload_attachment(self, baseId: str, tableId: str, recordId: str, fieldId: str, filename: str, contentType: str, fileBase64: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         payload = {"filename": filename, "contentType": contentType, "file": fileBase64}
@@ -642,7 +753,7 @@ class NocoDBClient:
         if not include_all_fields:
             table = await self._get_table_raw(baseId, tableId, api_key)
             data = _filter_record_response(data, _pick_record_field_names(table))
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     # ------------------------------------------------------------------
     # CE v2 Views
@@ -651,7 +762,7 @@ class NocoDBClient:
         data = await self.get(f"/api/v2/meta/tables/{tableId}/views", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["view"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def get_view_by_id(self, tableId: str, viewId: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get(f"/api/v2/meta/tables/{tableId}/views", api_key)
@@ -661,7 +772,7 @@ class NocoDBClient:
             raise NocoDBError(f"View '{viewId}' not found")
         if not include_all_fields:
             found = _filter_fields(found, COMMON_FIELDS["view"])
-        return _denormalize_response(found)
+        return self._finalize(found)
 
     async def create_view(self, tableId: str, title: str, type: str, description: str = "", api_key: Optional[str] = None, include_all_fields: bool = False, **options: Any) -> Any:
         endpoint = {"grid": "grids", "gallery": "galleries", "form": "forms", "kanban": "kanbans", "map": "maps", "calendar": "calendars"}.get(type.lower())
@@ -676,7 +787,7 @@ class NocoDBClient:
         data = await self.post(f"/api/v2/meta/tables/{tableId}/{endpoint}", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["view"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_view(self, viewId: str, viewType: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -695,14 +806,10 @@ class NocoDBClient:
             if not isinstance(opts, dict):
                 raise ValueError("options_json must be a JSON object")
             payload.update(opts)
-        endpoint = {"grid": f"/api/v2/meta/grids/{viewId}", "gallery": f"/api/v2/meta/galleries/{viewId}", "form": f"/api/v2/meta/forms/{viewId}", "kanban": f"/api/v2/meta/kanbans/{viewId}", "map": f"/api/v2/meta/maps/{viewId}", "calendar": f"/api/v2/meta/calendars/{viewId}"}.get(viewType.lower())
-        if endpoint:
-            data = await self.patch(endpoint, api_key, json=payload)
-        else:
-            data = await self.patch(f"/api/v2/meta/views/{viewId}", api_key, json=payload)
+        data = await self.patch(f"/api/v2/meta/views/{viewId}", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["view"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_view_by_id(self, viewId: str, api_key: Optional[str] = None) -> Any:
         return await self.delete(f"/api/v2/meta/views/{viewId}", api_key)
@@ -711,13 +818,13 @@ class NocoDBClient:
         data = await self.get(f"/api/v2/meta/views/{viewId}/columns", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["view_column"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def add_view_column(self, viewId: str, fk_column_id: str, api_key: Optional[str] = None, include_all_fields: bool = False, show: bool = True, order: int = 0) -> Any:
         data = await self.post(f"/api/v2/meta/views/{viewId}/columns", api_key, json={"fk_column_id": fk_column_id, "show": show, "order": order})
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["view_column"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_view_column(self, viewId: str, columnId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -727,43 +834,43 @@ class NocoDBClient:
         data = await self.patch(f"/api/v2/meta/views/{viewId}/columns/{columnId}", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["view_column"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def show_all_view_columns(self, viewId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.post(f"/api/v2/meta/views/{viewId}/show-all", api_key, json={}))
+        return self._finalize(await self.post(f"/api/v2/meta/views/{viewId}/show-all", api_key, json={}))
 
     async def hide_all_view_columns(self, viewId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.post(f"/api/v2/meta/views/{viewId}/hide-all", api_key, json={}))
+        return self._finalize(await self.post(f"/api/v2/meta/views/{viewId}/hide-all", api_key, json={}))
 
     # ------------------------------------------------------------------
     # Row colors (CE v1)
     # ------------------------------------------------------------------
     async def get_view_row_color(self, viewId: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get(f"/api/v1/db/meta/views/{viewId}/row-color", api_key)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_view_row_color(self, viewId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.delete(f"/api/v1/db/meta/views/{viewId}/row-color", api_key))
+        return self._finalize(await self.delete(f"/api/v1/db/meta/views/{viewId}/row-color", api_key))
 
     async def set_view_row_color_select(self, viewId: str, fk_column_id: str, is_set_as_background: bool, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.post(f"/api/v1/db/meta/views/{viewId}/row-color-select", api_key, json={"fk_column_id": fk_column_id, "is_set_as_background": is_set_as_background}))
+        return self._finalize(await self.post(f"/api/v1/db/meta/views/{viewId}/row-color-select", api_key, json={"fk_column_id": fk_column_id, "is_set_as_background": is_set_as_background}))
 
     async def create_view_row_color_condition(self, viewId: str, color: str, is_set_as_background: bool, nc_order: int, filter_json: str, api_key: Optional[str] = None, **fields: Any) -> Any:
         payload: dict[str, Any] = {"color": color, "is_set_as_background": is_set_as_background, "nc_order": nc_order, "filter": json.loads(filter_json)}
         for key in ("type", "fk_target_column_id"):
             if fields.get(key):
                 payload[key] = fields[key]
-        return _denormalize_response(await self.post(f"/api/v1/db/meta/views/{viewId}/row-color-conditions", api_key, json=payload))
+        return self._finalize(await self.post(f"/api/v1/db/meta/views/{viewId}/row-color-conditions", api_key, json=payload))
 
     async def update_view_row_color_condition(self, viewId: str, conditionId: str, color: str, is_set_as_background: bool, nc_order: int, api_key: Optional[str] = None, **fields: Any) -> Any:
         payload: dict[str, Any] = {"color": color, "is_set_as_background": is_set_as_background, "nc_order": nc_order}
         for key in ("type", "fk_target_column_id"):
             if fields.get(key):
                 payload[key] = fields[key]
-        return _denormalize_response(await self.patch(f"/api/v1/db/meta/views/{viewId}/row-color-conditions/{conditionId}", api_key, json=payload))
+        return self._finalize(await self.patch(f"/api/v1/db/meta/views/{viewId}/row-color-conditions/{conditionId}", api_key, json=payload))
 
     async def delete_view_row_color_condition(self, viewId: str, conditionId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.delete(f"/api/v1/db/meta/views/{viewId}/row-color-conditions/{conditionId}", api_key))
+        return self._finalize(await self.delete(f"/api/v1/db/meta/views/{viewId}/row-color-conditions/{conditionId}", api_key))
 
     # ------------------------------------------------------------------
     # Shared views/base links (CE v2)
@@ -772,7 +879,7 @@ class NocoDBClient:
         data = await self.get(f"/api/v2/meta/tables/{tableId}/share", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["shared_view"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_shared_view(self, viewId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -783,7 +890,7 @@ class NocoDBClient:
         data = await self.post(f"/api/v2/meta/views/{viewId}/share", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["shared_view"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_shared_view(self, viewId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -796,16 +903,16 @@ class NocoDBClient:
         data = await self.patch(f"/api/v2/meta/views/{viewId}/share", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["shared_view"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_shared_view(self, viewId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.delete(f"/api/v2/meta/views/{viewId}/share", api_key))
+        return self._finalize(await self.delete(f"/api/v2/meta/views/{viewId}/share", api_key))
 
     async def get_shared_base(self, baseId: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get(f"/api/v2/meta/bases/{baseId}/shared", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["shared_base"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_shared_base(self, baseId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -814,7 +921,7 @@ class NocoDBClient:
         data = await self.post(f"/api/v2/meta/bases/{baseId}/shared", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["shared_base"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_shared_base(self, baseId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -825,10 +932,10 @@ class NocoDBClient:
         data = await self.patch(f"/api/v2/meta/bases/{baseId}/shared", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["shared_base"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_shared_base(self, baseId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.delete(f"/api/v2/meta/bases/{baseId}/shared", api_key))
+        return self._finalize(await self.delete(f"/api/v2/meta/bases/{baseId}/shared", api_key))
 
     # ------------------------------------------------------------------
     # Hooks (CE v2, v3 hook payload shape)
@@ -837,7 +944,7 @@ class NocoDBClient:
         data = await self.get(f"/api/v2/meta/tables/{tableId}/hooks", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["hook"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def get_hook_by_id(self, tableId: str, hookId: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.get(f"/api/v2/meta/tables/{tableId}/hooks", api_key)
@@ -847,7 +954,7 @@ class NocoDBClient:
             raise NocoDBError(f"Hook '{hookId}' not found")
         if not include_all_fields:
             found = _filter_fields(found, COMMON_FIELDS["hook"])
-        return _denormalize_response(found)
+        return self._finalize(found)
 
     async def create_hook(self, tableId: str, title: str, description: str, operation: str, type: str, notification_json: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         notification = json.loads(notification_json)
@@ -863,7 +970,7 @@ class NocoDBClient:
         data = await self.post(f"/api/v2/meta/tables/{tableId}/hooks", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["hook"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_hook(self, tableId: str, hookId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         listing = await self.get(f"/api/v2/meta/tables/{tableId}/hooks", api_key)
@@ -891,10 +998,10 @@ class NocoDBClient:
         data = await self.patch(f"/api/v2/meta/hooks/{hookId}", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["hook"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_hook_by_id(self, hookId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.delete(f"/api/v2/meta/hooks/{hookId}", api_key))
+        return self._finalize(await self.delete(f"/api/v2/meta/hooks/{hookId}", api_key))
 
     # ------------------------------------------------------------------
     # Comments (CE v2)
@@ -903,7 +1010,7 @@ class NocoDBClient:
         data = await self.get("/api/v2/meta/comments", api_key, params={"fk_model_id": tableId, "row_id": recordId})
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["comment"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_comment(self, tableId: str, recordId: str, comment: str, api_key: Optional[str] = None, include_all_fields: bool = False, **fields: Any) -> Any:
         payload: dict[str, Any] = {"fk_model_id": tableId, "row_id": recordId, "comment": comment}
@@ -913,35 +1020,41 @@ class NocoDBClient:
         data = await self.post("/api/v2/meta/comments", api_key, json=payload)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["comment"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_comment(self, commentId: str, tableId: str, comment: str, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self.patch(f"/api/v2/meta/comment/{commentId}", api_key, json={"fk_model_id": tableId, "comment": comment})
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["comment"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_comment_by_id(self, commentId: str, api_key: Optional[str] = None) -> Any:
-        return _denormalize_response(await self.delete(f"/api/v2/meta/comment/{commentId}", api_key))
+        return self._finalize(await self.delete(f"/api/v2/meta/comment/{commentId}", api_key))
 
     async def count_comments(self, tableId: str, api_key: Optional[str] = None, ids: Optional[list[str]] = None) -> Any:
         params: dict[str, Any] = {"fk_model_id": tableId}
         if ids:
             params["ids"] = ids
         data = await self.get("/api/v2/meta/comments/count", api_key, params=params)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     # ------------------------------------------------------------------
     # Attachment download (CE v2)
     # ------------------------------------------------------------------
     async def get_attachment_download_url(self, tableId: str, fieldId: str, recordId: str, urlOrPath: str, api_key: Optional[str] = None) -> Any:
         # The CE v2 endpoint resolves an attachment object to a signed URL or path.
+        # Accept either the raw backend path or an already-public URL from a prior response.
+        backend_path = urlOrPath
+        for prefix in (self.public_url, self.base_url):
+            if prefix and backend_path.startswith(prefix + "/"):
+                backend_path = backend_path[len(prefix) + 1:]
+                break
         data = await self.get(
             f"/api/v2/downloadAttachment/{tableId}/{fieldId}/{recordId}",
             api_key,
-            params={"urlOrPath": urlOrPath},
+            params={"urlOrPath": backend_path},
         )
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     # ------------------------------------------------------------------
     # Documents (CE core Documents via internal UI operations API)
@@ -974,13 +1087,13 @@ class NocoDBClient:
             data = await self._internal_get_documents(workspaceId, projectId, "documentListAll", api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["document"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def get_document_by_id(self, projectId: str, docId: str, workspaceId: Optional[str] = None, include_all_fields: bool = False, api_key: Optional[str] = None) -> Any:
         data = await self._internal_get_documents(workspaceId, projectId, "documentGet", api_key, docId=docId)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["document"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def create_document(self, projectId: str, title: str, workspaceId: Optional[str] = None, content_json: str = "", meta_json: str = "", parentId: str = "", api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         payload: dict[str, Any] = {"title": title}
@@ -999,7 +1112,7 @@ class NocoDBClient:
         data = await self._internal_post_documents(workspaceId, projectId, "documentCreate", payload, api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["document"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def update_document(self, projectId: str, docId: str, version: int, workspaceId: Optional[str] = None, title: str = "", content_json: str = "", meta_json: str = "", api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         payload: dict[str, Any] = {"docId": docId, "version": version}
@@ -1018,7 +1131,7 @@ class NocoDBClient:
         data = await self._internal_post_documents(workspaceId, projectId, "documentUpdate", payload, api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["document"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def delete_document_by_id(self, projectId: str, docId: str, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
         result = await self._internal_post_documents(workspaceId, projectId, "documentDelete", {"docId": docId}, api_key)
@@ -1035,7 +1148,7 @@ class NocoDBClient:
         if not include_all_fields and isinstance(data, dict) and isinstance(data.get("docs"), list):
             data = dict(data)
             data["docs"] = _filter_fields(data["docs"], COMMON_FIELDS["document"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def reorder_document(self, projectId: str, docId: str, workspaceId: Optional[str] = None, order: Optional[float] = None, parentId: str = "", api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         payload: dict[str, Any] = {"docId": docId}
@@ -1048,25 +1161,27 @@ class NocoDBClient:
         data = await self._internal_post_documents(workspaceId, projectId, "documentReorder", payload, api_key)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["document"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def search_documents(self, projectId: str, search: str, workspaceId: Optional[str] = None, include_all_fields: bool = False, api_key: Optional[str] = None) -> Any:
         data = await self._internal_get_documents(workspaceId, projectId, "documentSearch", api_key, search=search)
         if not include_all_fields:
             data = _filter_fields(data, COMMON_FIELDS["document_search"])
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def share_document(self, projectId: str, docId: str, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
         data = await self._internal_post_documents(workspaceId, projectId, "documentShare", {"docId": docId}, api_key)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
-    async def update_document_share(self, projectId: str, docId: str, include_subtree: bool, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
+    async def update_document_share(self, projectId: str, docId: str, include_subtree: bool, workspaceId: Optional[str] = None, api_key: Optional[str] = None, include_all_fields: bool = False) -> Any:
         data = await self._internal_post_documents(workspaceId, projectId, "documentShareUpdate", {"docId": docId, "include_subtree": include_subtree}, api_key)
-        return _denormalize_response(data)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["document"])
+        return self._finalize(data)
 
     async def unshare_document(self, projectId: str, docId: str, workspaceId: Optional[str] = None, api_key: Optional[str] = None) -> Any:
         data = await self._internal_post_documents(workspaceId, projectId, "documentUnshare", {"docId": docId}, api_key)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     # ------------------------------------------------------------------
     # Exports / jobs (CE v2, async)
@@ -1074,12 +1189,14 @@ class NocoDBClient:
     async def export_view(self, viewId: str, exportAs: str, api_key: Optional[str] = None, **options: Any) -> Any:
         payload = {k: v for k, v in options.items() if v is not None and v != ""}
         data = await self.post(f"/api/v2/export/{viewId}/{exportAs}", api_key, json=payload)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
-    async def list_jobs(self, baseId: str, api_key: Optional[str] = None, **conditions: Any) -> Any:
+    async def list_jobs(self, baseId: str, api_key: Optional[str] = None, include_all_fields: bool = False, **conditions: Any) -> Any:
         payload = {k: v for k, v in conditions.items() if v}
         data = await self.post(f"/api/v2/jobs/{baseId}", api_key, json=payload)
-        return _denormalize_response(data)
+        if not include_all_fields:
+            data = _filter_fields(data, COMMON_FIELDS["job"])
+        return self._finalize(data)
 
     # ------------------------------------------------------------------
     # Duplication (CE v2, async)
@@ -1090,7 +1207,7 @@ class NocoDBClient:
         if opts:
             payload["options"] = opts
         data = await self.post(f"/api/v2/meta/duplicate/{baseId}", api_key, json=payload)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def duplicate_table(self, baseId: str, tableId: str, title: str, api_key: Optional[str] = None, **options: Any) -> Any:
         payload: dict[str, Any] = {"title": title}
@@ -1098,7 +1215,7 @@ class NocoDBClient:
         if opts:
             payload["options"] = opts
         data = await self.post(f"/api/v2/meta/duplicate/{baseId}/table/{tableId}", api_key, json=payload)
-        return _denormalize_response(data)
+        return self._finalize(data)
 
     async def duplicate_field(self, baseId: str, fieldId: str, api_key: Optional[str] = None, **options: Any) -> Any:
         payload: dict[str, Any] = {}
@@ -1106,4 +1223,4 @@ class NocoDBClient:
         if opts:
             payload["options"] = opts
         data = await self.post(f"/api/v2/meta/duplicate/{baseId}/column/{fieldId}", api_key, json=payload)
-        return _denormalize_response(data)
+        return self._finalize(data)
